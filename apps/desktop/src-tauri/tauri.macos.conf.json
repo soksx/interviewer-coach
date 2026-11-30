@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.4",
+      "entitlements": "src/platform/macos/Entitlements.plist",
+      "signingIdentity": "-"
+    }
+  }
+}

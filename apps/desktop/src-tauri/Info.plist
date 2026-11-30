@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged into the bundle's Info.plist by Tauri. macOS refuses microphone and system-audio
+	     capture to an app that does not say why it wants them. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Interviewer Coach transcribes your microphone to know which questions you have asked.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Interviewer Coach transcribes the call's audio to follow the candidate's answers.</string>
+	<!-- An overlay utility: no Dock icon, also while the app is still starting. -->
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>

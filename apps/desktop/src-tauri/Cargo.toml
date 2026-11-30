@@ -1,0 +1,42 @@
+[package]
+name = "interviewer-coach"
+version = "0.1.0"
+description = "Interviewer copilot: tracks a technical interview, suggests questions and builds the scorecard report"
+authors = ["Iván del Cura"]
+edition = "2024"
+
+[lib]
+name = "interviewer_coach_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.18"
+xcap = "0.9"
+# xcap re-exports `image` with only PNG enabled; screenshots are sent as JPEG.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+base64 = "0.22"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-liquid-glass = "0.1.6"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

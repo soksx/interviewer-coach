@@ -1,0 +1,72 @@
+name: CI
+
+# Builds and tests the app on every system it ships for, so code written on one of them
+# cannot quietly break the others.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            build: --no-bundle
+          - name: macOS
+            os: macos-latest
+            # Also assembles the .app, which checks Info.plist, entitlements and signing (ad hoc).
+            build: --bundles app
+          - name: Linux
+            os: ubuntu-24.04
+            build: --no-bundle
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $(cat .github/linux-packages.txt)
+
+      # The bun version comes from "packageManager" in package.json.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      # The Rust version comes from rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test (TypeScript)
+        run: bun run test
+
+      - name: Validate interview guides
+        run: bun run guide validate guides/*.md
+
+      - name: Build the app
+        run: bun run build -- --debug ${{ matrix.build }}
+
+      - name: Test (Rust)
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked

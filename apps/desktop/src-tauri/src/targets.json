@@ -1,0 +1,194 @@
+[
+  {
+    "id": "teams",
+    "label": "Microsoft Teams",
+    "processes": [
+      "ms-teams",
+      "teams",
+      "msteams",
+      "microsoft teams"
+    ],
+    "shareTitles": [
+      "sharing control bar"
+    ],
+    "bundleIds": [
+      "com.microsoft.teams2",
+      "com.microsoft.teams"
+    ],
+    "windowTitles": []
+  },
+  {
+    "id": "zoom",
+    "label": "Zoom",
+    "processes": [
+      "zoom",
+      "zoom.us",
+      "cpthost"
+    ],
+    "shareTitles": [
+      "zoom share",
+      "screen sharing meeting controls"
+    ],
+    "bundleIds": [
+      "us.zoom.xos",
+      "us.zoom.caphost"
+    ],
+    "windowTitles": []
+  },
+  {
+    "id": "meet-chrome",
+    "label": "Chrome (Meet / web calls)",
+    "processes": [
+      "chrome",
+      "google chrome"
+    ],
+    "shareTitles": [
+      "is sharing your screen",
+      "is sharing a window"
+    ],
+    "bundleIds": [
+      "com.google.chrome"
+    ],
+    "windowTitles": [
+      "meet - ",
+      "meet.google.com",
+      "google meet",
+      "microsoft teams",
+      "zoom",
+      "whereby",
+      "jitsi"
+    ]
+  },
+  {
+    "id": "edge",
+    "label": "Microsoft Edge",
+    "processes": [
+      "msedge",
+      "microsoft edge"
+    ],
+    "shareTitles": [
+      "is sharing your screen",
+      "is sharing a window"
+    ],
+    "bundleIds": [
+      "com.microsoft.edgemac"
+    ],
+    "windowTitles": [
+      "meet - ",
+      "meet.google.com",
+      "google meet",
+      "microsoft teams",
+      "zoom",
+      "whereby",
+      "jitsi"
+    ]
+  },
+  {
+    "id": "safari",
+    "label": "Safari",
+    "processes": [
+      "safari"
+    ],
+    "shareTitles": [],
+    "bundleIds": [
+      "com.apple.safari",
+      "com.apple.webkit.gpu"
+    ],
+    "windowTitles": [
+      "meet - ",
+      "meet.google.com",
+      "google meet",
+      "microsoft teams",
+      "zoom",
+      "whereby",
+      "jitsi"
+    ]
+  },
+  {
+    "id": "arc",
+    "label": "Arc",
+    "processes": [
+      "arc"
+    ],
+    "shareTitles": [
+      "is sharing your screen",
+      "is sharing a window"
+    ],
+    "bundleIds": [
+      "company.thebrowser.browser"
+    ],
+    "windowTitles": [
+      "meet - ",
+      "meet.google.com",
+      "google meet",
+      "microsoft teams",
+      "zoom",
+      "whereby",
+      "jitsi"
+    ]
+  },
+  {
+    "id": "firefox",
+    "label": "Firefox",
+    "processes": [
+      "firefox"
+    ],
+    "shareTitles": [
+      "sharing indicator"
+    ],
+    "bundleIds": [
+      "org.mozilla.firefox"
+    ],
+    "windowTitles": [
+      "meet - ",
+      "meet.google.com",
+      "google meet",
+      "microsoft teams",
+      "zoom",
+      "whereby",
+      "jitsi"
+    ]
+  },
+  {
+    "id": "webex",
+    "label": "Webex",
+    "processes": [
+      "webex",
+      "ciscocollabhost"
+    ],
+    "shareTitles": [
+      "sharing control"
+    ],
+    "bundleIds": [
+      "cisco-systems.spark",
+      "com.webex.meetingmanager"
+    ],
+    "windowTitles": []
+  },
+  {
+    "id": "slack",
+    "label": "Slack huddles",
+    "processes": [
+      "slack"
+    ],
+    "shareTitles": [
+      "sharing your screen"
+    ],
+    "bundleIds": [
+      "com.tinyspeck.slackmacgap"
+    ],
+    "windowTitles": []
+  },
+  {
+    "id": "discord",
+    "label": "Discord",
+    "processes": [
+      "discord"
+    ],
+    "shareTitles": [],
+    "bundleIds": [
+      "com.hnc.discord"
+    ],
+    "windowTitles": []
+  }
+]

@@ -1,0 +1,4 @@
+# The Rust version every machine and CI builds with. rustup reads this file and installs it.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
