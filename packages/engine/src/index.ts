@@ -11,6 +11,7 @@ export * from "./plan.ts";
 export * from "./code.ts";
 export * from "./integrity.ts";
 export * from "./report.ts";
+export * from "./template.ts";
 export * from "./prompts.ts";
 export * from "./session.ts";
 export * from "./mock.ts";

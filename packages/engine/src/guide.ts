@@ -98,25 +98,65 @@ export class GuideError extends Error {
   }
 }
 
-const FRONT_MATTER = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-/**
- * Reads a guide from Markdown with YAML front matter, or from plain YAML. Fills in defaults and
- * question ids, and checks that every competency a question names exists.
- */
-export function parseGuide(source: string): Guide {
+/** Finds another guide's source by id, for `extends`. */
+export type GuideResolver = (id: string) => string | null | undefined;
+
+type Raw = Record<string, unknown>;
+const isObject = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The front matter (or whole YAML document) as data, with the Markdown body as `notes`. */
+function readRaw(source: string): Raw {
   const fm = FRONT_MATTER.exec(source);
   let data: unknown;
-  let body = "";
   try {
     data = parseYaml(fm ? fm[1]! : source);
-    body = fm ? source.slice(fm[0].length) : "";
   } catch (e) {
     throw new GuideError([`YAML: ${e instanceof Error ? e.message : String(e)}`]);
   }
-  if (!data || typeof data !== "object") throw new GuideError(["The guide needs YAML front matter (between --- lines) or a YAML document."]);
-  const raw = data as Record<string, unknown>;
-  if (body.trim()) raw.notes = [raw.notes, body.trim()].filter(Boolean).join("\n\n");
+  if (!isObject(data)) throw new GuideError(["The guide needs YAML front matter (between --- lines) or a YAML document."]);
+  const body = fm ? source.slice(fm[0].length).trim() : "";
+  if (body) data.notes = [data.notes, body].filter(Boolean).join("\n\n");
+  return data;
+}
+
+/**
+ * A guide over its base: objects merge key by key, anything else (lists included) is replaced
+ * by the child's value, and notes are kept from both, base first.
+ */
+export function mergeGuideData(base: Raw, child: Raw): Raw {
+  const out: Raw = { ...base };
+  for (const [key, value] of Object.entries(child)) {
+    if (key === "notes") out.notes = [base.notes, value].filter(Boolean).join("\n\n");
+    else if (isObject(value) && isObject(base[key])) out[key] = mergeGuideData(base[key] as Raw, value);
+    else out[key] = value;
+  }
+  return out;
+}
+
+function resolveExtends(raw: Raw, resolve: GuideResolver | undefined, chain: string[]): Raw {
+  const parent = raw.extends;
+  if (parent === undefined) return raw;
+  if (typeof parent !== "string" || !parent.trim()) throw new GuideError(["extends: must be the id of another guide"]);
+  if (chain.includes(parent)) throw new GuideError([`extends: circular (${[...chain, parent].join(" → ")})`]);
+  const source = resolve?.(parent);
+  if (!source) throw new GuideError([`extends: guide "${parent}" not found`]);
+  const base = resolveExtends(readRaw(source), resolve, [...chain, parent]);
+  const { extends: _drop, ...own } = raw;
+  const { extends: _baseDrop, abstract: _abstract, ...inherited } = base;
+  return mergeGuideData(inherited, own);
+}
+
+/**
+ * Reads a guide from Markdown with YAML front matter, or from plain YAML. Resolves `extends`
+ * through `resolve`, fills in defaults and question ids, and checks that every competency a
+ * question names exists.
+ */
+export function parseGuide(source: string, resolve?: GuideResolver): Guide {
+  const own = readRaw(source);
+  const raw = resolveExtends(own, resolve, [String(own.id ?? "")]);
+  delete raw.abstract;
 
   const parsed = GuideSchema.safeParse(raw);
   if (!parsed.success) {
@@ -143,6 +183,25 @@ export function parseGuide(source: string): Guide {
   }
   if (issues.length) throw new GuideError(issues);
   return guide;
+}
+
+/**
+ * Light facts about a guide file without validating it: what a library lists. A base guide
+ * (`abstract: true`) holds shared parts (scale, rules, integrity, notes) for others to extend
+ * and is not run on its own.
+ */
+export function guideInfo(source: string): { id: string; title: string; abstract: boolean; extends: string | null } | null {
+  try {
+    const raw = readRaw(source);
+    return {
+      id: String(raw.id ?? ""),
+      title: String(raw.title ?? raw.id ?? ""),
+      abstract: raw.abstract === true,
+      extends: typeof raw.extends === "string" ? raw.extends : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Every planned question, in order, with its section. */

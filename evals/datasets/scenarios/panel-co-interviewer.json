@@ -1,0 +1,158 @@
+{
+  "id": "panel-co-interviewer",
+  "description": "Two interviewers: you on the microphone and a colleague on the call (voice 2) who asks a planned question before being identified at 04:00. Their questions must be credited retroactively and every turn relabelled.",
+  "guide": "backend-senior",
+  "participants": [
+    {
+      "source": "mic",
+      "voice": 0,
+      "name": "Iván",
+      "role": "interviewer"
+    }
+  ],
+  "timeline": [
+    {
+      "at": "00:00",
+      "say": {
+        "source": "mic",
+        "text": "Hi Kenji, I'm Iván, and Marta from the platform team is joining too. Walk me through a system you owned in production and the hardest decision you made on it."
+      }
+    },
+    {
+      "at": "00:08",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "I owned the image pipeline at Snapfold, resizing about two million uploads a day. The hard decision was moving from synchronous resizing in the API to a worker queue, which cut p99 upload latency from four seconds to three hundred milliseconds."
+      }
+    },
+    {
+      "at": "01:30",
+      "say": {
+        "source": "call",
+        "voice": 1,
+        "text": "Tell me about an incident you were part of. What happened and what changed afterwards?"
+      }
+    },
+    {
+      "at": "01:36",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "The worker queue backed up during a launch because autoscaling looked at CPU, not queue depth. Uploads were delayed by an hour. We switched scaling to queue depth and added an alert on message age."
+      }
+    },
+    {
+      "at": "04:00",
+      "assign": {
+        "id": "call:1",
+        "name": "Marta",
+        "role": "interviewer"
+      }
+    },
+    {
+      "at": "04:05",
+      "assign": {
+        "id": "call:0",
+        "name": "Kenji Watanabe",
+        "role": "candidate"
+      }
+    },
+    {
+      "at": "35:00",
+      "say": {
+        "source": "call",
+        "voice": 1,
+        "text": "Let's do some design. Where does the state live, and what happens when that store is slow or down?"
+      }
+    },
+    {
+      "at": "35:06",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "I would put counters in a central store like Redis. If it is down, I am honestly not sure, maybe we reject requests to be safe."
+      }
+    },
+    {
+      "at": "37:00",
+      "say": {
+        "source": "mic",
+        "text": "What would rejecting every request mean for our customers during a Redis outage?"
+      }
+    },
+    {
+      "at": "37:05",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "Right, that would take the whole API down. Failing open with a timeout and a local limit per server would be better, I did not think of that."
+      }
+    },
+    {
+      "at": "55:00",
+      "say": {
+        "source": "mic",
+        "text": "What questions do you have for us?"
+      }
+    },
+    {
+      "at": "55:04",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "How big is the platform team and who is on call?"
+      }
+    }
+  ],
+  "expect": {
+    "asked": [
+      "intro.1",
+      "intro.2",
+      "design.1",
+      "close.1"
+    ],
+    "finalSection": "close",
+    "signals": {
+      "timing": false,
+      "code": false,
+      "screen": false
+    },
+    "insights": [
+      {
+        "answer": 1,
+        "evidence": [
+          "+ownership"
+        ]
+      }
+    ],
+    "report": {
+      "scores": {
+        "ownership": [
+          3,
+          4
+        ],
+        "system-design": [
+          1,
+          3
+        ],
+        "problem-solving": [
+          null,
+          4
+        ],
+        "coding": [
+          null,
+          null
+        ]
+      },
+      "integrity": [
+        "no-concerns"
+      ],
+      "decision": [
+        "lean-no",
+        "yes",
+        "insufficient-evidence"
+      ]
+    }
+  }
+}

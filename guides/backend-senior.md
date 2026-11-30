@@ -1,15 +1,11 @@
 ---
 id: backend-senior
+# Scale, rules, integrity and shared notes come from guides/base-technical.md.
+extends: base-technical
 title: Senior Backend Engineer, technical interview
 role: Senior Backend Engineer
 seniority: Senior
-language: en
 durationMinutes: 60
-
-scale:
-  min: 1
-  max: 4
-  labels: [Strong no, Lean no, Lean yes, Strong yes]
 
 competencies:
   - id: problem-solving
@@ -119,18 +115,6 @@ sections:
     questions:
       - ask: What questions do you have for me?
         competencies: []
-
-rules:
-  - Do not give a hint before the candidate has been stuck for about three minutes, and log every hint given.
-  - Ask the candidate to think aloud during the coding exercise.
-  - Keep each section within its time; move on even when unfinished.
-
-integrity:
-  allowed: [official language documentation, the exercise statement]
-  watchFor:
-    - AI assistants or chat windows on the shared screen
-    - Code appearing in large blocks instead of being typed
-    - Answers that cannot be explained one level deeper
 ---
 
 # Notes for the coach
@@ -138,5 +122,4 @@ integrity:
 The team owns the public API gateway. Real-world experience with Redis, rate limiting or
 API gateways is a plus, but a strong candidate without it should still do well on the design.
 
-Candidates share their screen in Google Meet and code in CoderPad. Typing slowly is normal;
-what matters is whether they can explain each part of their code.
+Candidates code in CoderPad.

@@ -1,5 +1,5 @@
 import { AUTO_LANGUAGE, CUSTOM_PROVIDER, LANGUAGES, listModels, LLM_PROVIDERS, STT_PROVIDERS, type Effort } from "@coach/engine";
-import { AudioLines, Bot, Keyboard, Languages, Monitor, Power, Video, type LucideIcon } from "lucide-react";
+import { AudioLines, Bot, Keyboard, Languages, Library, Monitor, Power, Video, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Card, Choice, Combobox, CommitInput, Field, SecretInput, SwitchRow, type Option } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -12,16 +12,17 @@ import { native, type DisplayInfo } from "../native";
 import { platform, SHORTCUT_NAMES, shortcutLabel } from "../platform";
 import { useStore, type Config } from "../store";
 
-type ToggleField = "streamSafe" | "autoSwitchView" | "watchScreen";
-type TextField = "customUrl" | "sttUrl" | "interviewerName";
+type ToggleField = "streamSafe" | "autoSwitchView" | "watchScreen" | "diarize" | "forgetAfterSave";
+type TextField = "customUrl" | "sttUrl" | "interviewerName" | "libraryRoot";
 type Tier = "fast" | "smart";
-type Section = "models" | "speech" | "languages" | "meetings" | "displays" | "shortcuts";
+type Section = "models" | "speech" | "languages" | "meetings" | "library" | "displays" | "shortcuts";
 
 const SECTIONS: { id: Section; label: MessageKey; icon: LucideIcon }[] = [
   { id: "models", label: "settings.models", icon: Bot },
   { id: "speech", label: "settings.speech", icon: AudioLines },
   { id: "languages", label: "settings.languages", icon: Languages },
   { id: "meetings", label: "settings.meetings", icon: Video },
+  { id: "library", label: "settings.library", icon: Library },
   { id: "displays", label: "settings.displays", icon: Monitor },
   { id: "shortcuts", label: "settings.shortcuts", icon: Keyboard },
 ];
@@ -184,6 +185,8 @@ function Speech() {
       </Field>
       <Pick field="sttProvider" label="settings.stt" options={Object.values(STT_PROVIDERS).map((p) => ({ value: p.id, label: p.label }))} />
       <Text field="sttUrl" label="settings.sttUrl" hint="settings.sttUrlHint" placeholder="wss://api.deepgram.com" />
+      <Separator />
+      <Toggle field="diarize" label="settings.diarize" hint="settings.diarizeHint" />
       <p className="text-xs text-muted-foreground">{t("settings.keysNote")}</p>
     </Card>
   );
@@ -210,7 +213,6 @@ function LanguageSettings() {
           ...LANGUAGES.map((l) => ({ value: l.code, label: l.label })),
         ]}
       />
-      <Text field="interviewerName" label="settings.interviewerName" hint="settings.interviewerNameHint" />
     </Card>
   );
 }
@@ -249,6 +251,24 @@ function Meetings() {
         />
         <Separator />
         <Toggle field="autoSwitchView" label="settings.autoSwitch" hint="settings.autoSwitchHint" />
+      </Card>
+    </>
+  );
+}
+
+function LibrarySettings() {
+  const path = useStore((s) => s.library.path);
+  const t = useT();
+  return (
+    <>
+      <Card>
+        <Text field="interviewerName" label="settings.interviewerName" hint="settings.interviewerNameHint" />
+        <Separator />
+        <Toggle field="forgetAfterSave" label="settings.forgetAfterSave" hint="settings.forgetAfterSaveHint" />
+      </Card>
+      <Card>
+        <Text field="libraryRoot" label="settings.libraryRoot" hint="settings.libraryRootHint" placeholder={path} />
+        <p className="text-xs text-muted-foreground">{t("library.where", { path })}</p>
       </Card>
     </>
   );
@@ -361,6 +381,7 @@ export function SettingsPanel() {
         {section === "speech" && <Speech />}
         {section === "languages" && <LanguageSettings />}
         {section === "meetings" && <Meetings />}
+        {section === "library" && <LibrarySettings />}
         {section === "displays" && <Displays />}
         {section === "shortcuts" && <Shortcuts />}
       </div>

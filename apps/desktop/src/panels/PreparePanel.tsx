@@ -1,5 +1,6 @@
-import { guideQuestions } from "@coach/engine";
-import { Check, FileText, FolderOpen, Sparkles } from "lucide-react";
+import { guideInfo, guideQuestions } from "@coach/engine";
+import { Check, Copy, FileText, FolderOpen, Save, Sparkles, Trash2 } from "lucide-react";
+import { Choice } from "@/components/form";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,20 +27,74 @@ function Stepper({ step, onStep }: { step: number; onStep: (step: number) => voi
   );
 }
 
-/** The guide: open a file written beforehand (with the Claude Code skill, or by hand), or edit it here. */
-function GuideStep() {
-  const { guideSource, guideName, guide, guideError } = useStore();
+/** Saving the guide under a new id: how a new guide starts from an existing one. */
+function SaveAs({ onDone }: { onDone: () => void }) {
+  const [id, setId] = useState("");
   const t = useT();
+  return (
+    <form
+      className="toolbar flush"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void coach.saveGuide(id).then(onDone);
+      }}
+    >
+      <Input autoFocus className="h-8 min-w-0 flex-1 bg-well" value={id} onChange={(e) => setId(e.target.value)} placeholder={t("library.newIdPlaceholder")} />
+      <Button size="sm" type="submit" disabled={!id.trim()}>
+        {t("library.saveAs")}
+      </Button>
+      <Button size="sm" type="button" variant="ghost" onClick={onDone}>
+        {t("library.cancel")}
+      </Button>
+    </form>
+  );
+}
+
+/**
+ * The guide, from the library: pick one, edit it, save it, or save a copy under a new id to start
+ * another. Guides can extend a base guide (`extends: <id>`) to share scale, rules and integrity.
+ */
+function GuideStep() {
+  const { guideSource, guideName, guideDirty, guide, guideError, library } = useStore();
+  const [savingAs, setSavingAs] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const t = useT();
+  const options = library.guides.map((g) => ({ value: g.name, label: g.name.replace(/\.(md|ya?ml)$/, "") }));
+  const info = guideInfo(guideSource);
   return (
     <>
       <p className="hint-text">{t("prepare.guideHint")}</p>
       <div className="toolbar flush">
+        <div className="w-56 flex-none">
+          <Choice value={guideName} options={options} onChange={(name) => void coach.loadGuideFromLibrary(name)} placeholder={t("library.pick")} />
+        </div>
+        <Button size="sm" disabled={!guideDirty && !!guideName} onClick={() => void coach.saveGuide()} title={t("library.saveTitle", { path: library.path })}>
+          <Save />
+          {t("library.save")}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setSavingAs(true)}>
+          <Copy />
+          {t("library.duplicate")}
+        </Button>
         <Button size="sm" variant="secondary" onClick={() => void coach.openGuide()}>
           <FolderOpen />
           {t("prepare.openGuide")}
         </Button>
-        {guideName && <span className="muted">{guideName}</span>}
+        {guideName && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={confirmDelete ? "text-signal hover:text-signal" : ""}
+            onClick={() => (confirmDelete ? void coach.deleteGuide(guideName).then(() => setConfirmDelete(false)) : setConfirmDelete(true))}
+          >
+            <Trash2 />
+            {confirmDelete && t("library.deleteConfirm")}
+          </Button>
+        )}
       </div>
+      {savingAs && <SaveAs onDone={() => setSavingAs(false)} />}
+      {guideDirty && guideSource.trim() && <p className="muted">{t(guideName ? "library.unsaved" : "library.notInLibrary")}</p>}
+      {info?.abstract && <p className="text-cue">{t("library.baseGuide")}</p>}
       {guide && (
         <p className="guide-ok">
           <Check />
@@ -50,9 +105,10 @@ function GuideStep() {
             questions: String(guideQuestions(guide).length),
             minutes: String(guide.durationMinutes),
           })}
+          {info?.extends && <span className="muted"> · {t("library.extends", { id: info.extends })}</span>}
         </p>
       )}
-      {guideError && <pre className="guide-error">{guideError}</pre>}
+      {guideError && !info?.abstract && <pre className="guide-error">{guideError}</pre>}
       <Textarea
         className="min-h-56 flex-1 resize-none bg-well font-mono text-xs"
         spellCheck={false}
@@ -60,6 +116,7 @@ function GuideStep() {
         onChange={(e) => coach.setGuideSource(e.target.value)}
         placeholder={t("prepare.guidePlaceholder")}
       />
+      <p className="muted text-xs">{t("library.where", { path: library.path })}</p>
     </>
   );
 }

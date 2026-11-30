@@ -1,6 +1,6 @@
 import type { Language } from "./lang/index.ts";
 import { clock } from "./text.ts";
-import type { CandidateBrief, Turn } from "./types.ts";
+import type { CandidateBrief, Participant, Turn } from "./types.ts";
 
 /**
  * Ground rules shared by every prompt that judges the candidate. They keep the coach useful and
@@ -71,6 +71,8 @@ Integrity:
 
 Recommendation: a suggestion for the hiring team, consistent with the scores. Use "insufficient-evidence" when key competencies could not be assessed.
 
+Template sections: the report template may ask for extra sections. Write one "sections" entry per requested id, following its instructions, in plain Markdown without a heading. When none are requested, "sections" is empty.
+
 Write in the report language given.`;
 
 /** One line telling the model which language to write in. */
@@ -95,9 +97,23 @@ ${list(brief.gaps)}
 </candidate>`;
 }
 
-export function renderTranscript(turns: Turn[], limit = Infinity): string {
+const ROLE_LABEL: Record<Turn["speaker"], string> = {
+  interviewer: "Interviewer",
+  candidate: "Candidate",
+  observer: "Observer",
+  unassigned: "Unidentified voice",
+};
+
+/** "Interviewer (Marta)": the role decides how the line is read; the name tells interviewers apart. */
+export function speakerLabel(turn: Turn, participants?: Map<string, Participant>): string {
+  const p = participants?.get(turn.who);
+  const name = p?.confirmed && p.name ? ` (${p.name})` : "";
+  return `${ROLE_LABEL[turn.speaker]}${name}`;
+}
+
+export function renderTranscript(turns: Turn[], limit = Infinity, participants?: Map<string, Participant>): string {
   return turns
     .slice(-limit)
-    .map((t) => `[${clock(t.at)}] ${t.speaker === "interviewer" ? "Interviewer" : "Candidate"}: ${t.text}`)
+    .map((t) => `[${clock(t.at)}] ${speakerLabel(t, participants)}: ${t.text}`)
     .join("\n");
 }

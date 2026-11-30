@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Guide } from "./guide.ts";
+import { DEFAULT_REPORT_TEMPLATE, parseReportTemplate, renderTemplate } from "./template.ts";
 import { clock } from "./text.ts";
 import type { IntegritySignal } from "./types.ts";
 
@@ -43,6 +44,8 @@ export const ReportSchema = z.object({
   }),
   /** What a next interviewer should dig into. */
   nextRound: z.array(z.string()),
+  /** The report template's own sections, one entry per section id it asks for. */
+  sections: z.array(z.object({ id: z.string(), text: z.string() })),
 });
 export type Report = z.infer<typeof ReportSchema>;
 
@@ -80,77 +83,50 @@ export interface ReportMeta {
   durationMs: number;
 }
 
-/** The report as Markdown, ready to paste into an ATS or a doc. */
-export function renderReportMarkdown(report: Report, guide: Guide, meta: ReportMeta): string {
+/** Everything a report template can use, already worded for reading. */
+export function reportView(report: Report, guide: Guide, meta: ReportMeta) {
   const overall = overallScore(report, guide);
-  const scale = `${guide.scale.min}-${guide.scale.max}`;
   const label = (score: number | null) => {
     if (score === null) return "not assessed";
     const text = guide.scale.labels[Math.round(score) - guide.scale.min];
     return text ? `${score} (${text})` : String(score);
   };
-  const rows = report.competencies.map((c) => {
-    const g = guide.competencies.find((x) => x.id === c.id);
-    return `| ${g?.name ?? c.id} | ${g?.weight ?? "-"} | ${label(c.score)} | ${c.confidence} |`;
-  });
-  const details = report.competencies.map((c) => {
-    const g = guide.competencies.find((x) => x.id === c.id);
-    const evidence = c.evidence.map((e) => `- \`${e.at}\` "${e.quote}": ${e.note}`).join("\n");
-    return `### ${g?.name ?? c.id}: ${label(c.score)}\n\n${c.rationale}\n\n${evidence || "_No evidence._"}`;
-  });
-  const signals = report.integrity.signals
-    .map((s) => `- \`${s.at}\` ${s.observation} _Could also be:_ ${s.alternative}${s.checked ? ` _Checked:_ ${s.checked}` : ""}`)
-    .join("\n");
-  const list = (items: string[]) => (items.length ? items.map((i) => `- ${i}`).join("\n") : "- (none)");
-
-  return `# ${guide.title}: ${meta.candidate}
-
-${meta.date} · ${clock(meta.durationMs)}${meta.interviewer ? ` · Interviewer: ${meta.interviewer}` : ""}
-
-**Recommendation: ${DECISION[report.recommendation.decision]}**${overall !== null ? ` · Overall ${overall} / ${guide.scale.max}` : ""} · Integrity: ${INTEGRITY[report.integrity.assessment]}
-
-${report.summary}
-
-## Scorecard (${scale})
-
-| Competency | Weight | Score | Confidence |
-|---|---|---|---|
-${rows.join("\n")}
-
-${report.recommendation.rationale}
-
-## Strengths
-
-${list(report.strengths)}
-
-## Concerns
-
-${list(report.concerns)}
-
-## Evidence
-
-${details.join("\n\n")}
-
-## Integrity: ${INTEGRITY[report.integrity.assessment]}
-
-${report.integrity.summary}
-
-${signals}
-
-## Coverage
-
-${report.coverage.note}
-
-${report.coverage.missed.length ? `Not covered:\n${list(report.coverage.missed)}` : ""}
-
-## For the next round
-
-${list(report.nextRound)}
-
----
-_Drafted by Interviewer Coach from the transcript and the shared screen. Scores are a suggestion: the interviewer reviews and owns them._
-`;
+  return {
+    title: guide.title,
+    role: guide.role,
+    guideId: guide.id,
+    candidate: meta.candidate,
+    interviewer: meta.interviewer ?? "",
+    date: meta.date,
+    duration: clock(meta.durationMs),
+    summary: report.summary,
+    decision: DECISION[report.recommendation.decision],
+    decisionId: report.recommendation.decision,
+    recommendation: report.recommendation.rationale,
+    overall: overall ?? "",
+    scale: `${guide.scale.min}-${guide.scale.max}`,
+    scaleMin: guide.scale.min,
+    scaleMax: guide.scale.max,
+    competencies: report.competencies.map((c) => {
+      const g = guide.competencies.find((x) => x.id === c.id);
+      return { ...c, name: g?.name ?? c.id, weight: g?.weight ?? "-", score: label(c.score), scoreValue: c.score ?? "" };
+    }),
+    strengths: report.strengths,
+    concerns: report.concerns,
+    integrity: { ...report.integrity, label: INTEGRITY[report.integrity.assessment], id: report.integrity.assessment },
+    coverage: report.coverage,
+    nextRound: report.nextRound,
+    sections: Object.fromEntries(report.sections.map((x) => [x.id, x.text])),
+  };
 }
+
+/** The report through a template (default: the standard scorecard), as Markdown. */
+export function renderReport(report: Report, guide: Guide, meta: ReportMeta, template: string = DEFAULT_REPORT_TEMPLATE): string {
+  return renderTemplate(parseReportTemplate(template).body, reportView(report, guide, meta));
+}
+
+/** @deprecated Use renderReport. */
+export const renderReportMarkdown = renderReport;
 
 /** Integrity signals as the report model reads them. */
 export function renderSignals(signals: IntegritySignal[]): string {

@@ -9,6 +9,12 @@ You help an interviewer write the guide the live coach follows during a technica
 The result is one file in `guides/<id>.md`, in the format described in `docs/guide-format.md`
 (read it first, and use `guides/backend-senior.md` as the model).
 
+**Reuse before writing.** List `guides/` first. If a base guide fits (`abstract: true`, such as
+`base-technical`), write the new guide with `extends: <base id>` and set only what differs:
+usually the competencies, sections and notes. If an existing guide is close (same role at
+another level, a sibling stack), start from a copy of it. When several guides repeat the same
+scale, rules or integrity settings, suggest moving them into a base guide.
+
 ## How to work
 
 1. **Gather, briefly.** Ask only for what you cannot infer, in one message:
@@ -35,7 +41,10 @@ The result is one file in `guides/<id>.md`, in the format described in `docs/gui
 4. **Rules and integrity.** Interviewer rules (hint policy, timing) and the allowed tools.
 
 5. **Validate**: run `bun run guide validate guides/<id>.md` and fix every error and warning.
+   (`extends` is resolved from the same folder.)
    Then `bun run guide show guides/<id>.md` prints the guide exactly as the coach will read it.
+   To use it in the app, point the app's library folder (Settings → Library & reports) at this
+   repository, or open the file from Prepare and Save it into the library.
 
 ## Ground rules for guide content
 

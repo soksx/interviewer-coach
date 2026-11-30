@@ -12,6 +12,7 @@ to "prepare an interview guide" (skill: `.claude/skills/interview-guide`).
 ```yaml
 ---
 id: backend-senior                # stable id, also the file name
+extends: base-technical           # optional: inherit from another guide (see below)
 title: Senior Backend Engineer, technical interview
 role: Senior Backend Engineer     # optional
 seniority: Senior                 # optional
@@ -63,6 +64,19 @@ integrity:
 
 Free-form Markdown: the team, the stack, what good looks like here.
 ```
+
+## Reusing guides: `extends` and base guides
+
+A guide can build on another with `extends: <id>`. The base is found by id: in the app's library, or as `<id>.md` next to the guide for `bun run guide`.
+
+- Objects merge key by key (`integrity`, `scale`): the child sets only what differs.
+- Lists are replaced, not appended (`competencies`, `sections`, `rules`, `allowed`): a child that sets `rules` has exactly those rules.
+- Notes (the Markdown bodies) are kept from both, the base's first.
+- Bases can extend other bases. Cycles are an error.
+
+A base meant only to be extended says `abstract: true`. It may leave out `competencies` and `sections`, is not offered as an interview on its own, and `bun run guide validate` reports it as a base. `guides/base-technical.md` is one: scale, rules, allowed tools and integrity shared by every technical interview.
+
+In the app, **Save as new** copies a guide under a new id: the quickest way to start a guide for a similar role.
 
 ## How the coach uses it
 

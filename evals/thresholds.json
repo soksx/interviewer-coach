@@ -1,0 +1,17 @@
+{
+  "plan.askedRecall": 0.9,
+  "plan.askedPrecision": 0.95,
+  "plan.sectionAccuracy": 1,
+  "voices.roleAccuracy": 1,
+  "integrity.precision": 0.9,
+  "integrity.recall": 0.9,
+  "insight.askRelevance": 3.8,
+  "insight.evidenceAccuracy": 3.8,
+  "insight.fair": 1,
+  "insight.expectedEvidence": 0.7,
+  "report.scoresInRange": 0.75,
+  "report.integrityMatch": 1,
+  "report.decisionMatch": 1,
+  "report.grounded": 0.85,
+  "report.fair": 1
+}

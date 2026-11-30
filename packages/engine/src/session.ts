@@ -8,8 +8,12 @@ import { parseInsight } from "./parse.ts";
 import { PlanTracker, renderPlanState } from "./plan.ts";
 import { BRIEF_SYSTEM, INSIGHT_SYSTEM, REPORT_SYSTEM, SCREEN_SYSTEM, interviewLanguage, renderBrief, renderTranscript } from "./prompts.ts";
 import { ReportSchema, renderSignals, type Report } from "./report.ts";
+import { parseReportTemplate } from "./template.ts";
 import { clock, overlap, wordCount } from "./text.ts";
 import {
+  type AudioSourceId,
+  type Participant,
+  type Role,
   CandidateBriefSchema,
   ScreenObservationSchema,
   type CandidateBrief,
@@ -35,6 +39,8 @@ export interface SessionOptions {
   now?: () => number;
   /** Debounce before an insight; tests set 0. */
   insightDebounceMs?: number;
+  /** Names and roles known in advance (evals, or a panel you set up before the call). */
+  participants?: { source: AudioSourceId; voice?: number; name: string; role: Role }[];
 }
 
 export async function extractBrief(llm: LLM, guide: Guide, cv: string, jobOffer: string, signal?: AbortSignal): Promise<CandidateBrief> {
@@ -72,13 +78,19 @@ export class InterviewSession {
   private startedAt: number | null = null;
   private nextId = 1;
 
-  private pendingInterviewer = "";
-  private pendingCandidate = "";
+  /** Every voice heard, by participant id. */
+  readonly participants = new Map<string, Participant>();
+  /** Words of the utterance in progress, by participant id. */
+  private pending = new Map<string, string>();
+  /** The last voice heard on each source, for end-of-turn signals that carry no speaker. */
+  private lastWho = new Map<AudioSourceId, string>();
   /** The candidate's answer to the last interviewer turn, across pauses. */
   private answer = "";
   private questionEndedAt: number | null = null;
   private lastQuestionWasQuestion = false;
   private firstWordsAt: number | null = null;
+  /** Insights in flight, so `idle()` can wait for them (evals, tests). */
+  private inFlight = new Set<Promise<unknown>>();
 
   private insightAbort?: AbortController;
   private insightTimer?: ReturnType<typeof setTimeout>;
@@ -125,54 +137,130 @@ export class InterviewSession {
     this.emit({ type: "signal", signal });
   }
 
-  private pushTurn(speaker: Turn["speaker"], text: string): Turn {
-    const turn: Turn = { speaker, text, at: this.now(), sectionId: this.plan.currentSection };
+  // ---- voices and roles ----------------------------------------------------------
+
+  /**
+   * The participant for a voice, created on first hearing with a default role: your microphone's
+   * first voice is you, the call's first voice is the candidate, and any other voice is
+   * unassigned until you say who it is (a co-interviewer, an observer).
+   */
+  participant(source: AudioSourceId, voice = 0, sample = ""): Participant {
+    const id = `${source}:${voice}`;
+    let p = this.participants.get(id);
+    if (!p) {
+      const preset = this.options.participants?.find((x) => x.source === source && (x.voice ?? 0) === voice);
+      const role: Role = preset?.role ?? (voice === 0 ? (source === "mic" ? "interviewer" : "candidate") : "unassigned");
+      const name = preset?.name ?? (voice === 0 ? (source === "mic" ? "You" : "Candidate") : `Voice ${voice + 1}`);
+      p = { id, source, voice, name, role, sample: sample.slice(0, 120), confirmed: !!preset };
+      this.participants.set(id, p);
+      this.emit({ type: "participant", participant: p, isNew: true });
+    }
+    return p;
+  }
+
+  /**
+   * Names a voice or changes its role. Earlier turns follow: a voice that turns out to be an
+   * interviewer has its questions ticked off in the plan, and the transcript is relabelled.
+   */
+  setParticipant(id: string, patch: { name?: string; role?: Role }): void {
+    const p = this.participants.get(id);
+    if (!p) return;
+    const roleChanged = patch.role !== undefined && patch.role !== p.role;
+    Object.assign(p, patch, { confirmed: true });
+    this.emit({ type: "participant", participant: { ...p }, isNew: false });
+    if (!roleChanged) return;
+    for (const turn of this.turns) {
+      if (turn.who !== id) continue;
+      turn.speaker = p.role;
+      if (p.role === "interviewer") this.plan.interviewerSaid(turn.text, turn.at);
+    }
+    this.emit({ type: "turns", turns: [...this.turns] });
+    this.emitPlan();
+  }
+
+  private pushTurn(p: Participant, text: string): Turn {
+    const turn: Turn = { speaker: p.role, who: p.id, text, at: this.now(), sectionId: this.plan.currentSection };
     this.turns.push(turn);
-    this.emit({ type: "transcript", speaker, text, final: true });
+    this.emit({ type: "transcript", who: p.id, speaker: p.role, text, final: true });
     this.emit({ type: "turn", turn });
     return turn;
   }
 
-  // ---- interviewer (your microphone) ------------------------------------------
+  // ---- what is heard ----------------------------------------------------------------
 
-  interviewerPartial(text: string): void {
-    this.emit({ type: "transcript", speaker: "interviewer", text: `${this.pendingInterviewer} ${text}`.trim(), final: false });
+  /** Interim words from a source; `voice` is the diarized speaker, when known. */
+  heardPartial(source: AudioSourceId, text: string, voice?: number): void {
+    const p = this.participant(source, voice ?? 0, text);
+    this.lastWho.set(source, p.id);
+    if (p.role === "candidate" && text.trim() && this.firstWordsAt === null) this.firstWordsAt = this.now();
+    this.emit({ type: "transcript", who: p.id, speaker: p.role, text: `${this.pending.get(p.id) ?? ""} ${text}`.trim(), final: false });
   }
 
-  interviewerFinal(text: string, endOfTurn: boolean): void {
-    if (text) this.pendingInterviewer = `${this.pendingInterviewer} ${text}`.trim();
-    if (!endOfTurn || !this.pendingInterviewer) return;
-    const utterance = this.pendingInterviewer;
-    this.pendingInterviewer = "";
-    this.closeAnswer();
-    const turn = this.pushTurn("interviewer", utterance);
-    this.plan.interviewerSaid(utterance, turn.at);
-    this.questionEndedAt = turn.at;
-    this.lastQuestionWasQuestion = isQuestionLike(utterance, this.lang);
-    this.emitPlan();
+  /**
+   * Final words from a source. `endOfTurn` closes the utterance. A final with no voice (an
+   * end-of-turn marker) belongs to whoever was speaking last on that source.
+   */
+  heardFinal(source: AudioSourceId, text: string, endOfTurn: boolean, voice?: number): void {
+    const who = voice !== undefined || text ? this.participant(source, voice ?? 0, text).id : (this.lastWho.get(source) ?? `${source}:0`);
+    // Someone else started talking on this source: the previous speaker's utterance is over.
+    const previous = this.lastWho.get(source);
+    if (previous && previous !== who && this.pending.get(previous)) this.flush(previous);
+    this.lastWho.set(source, who);
+    const p = this.participants.get(who) ?? this.participant(source, 0, text);
+    if (p.role === "candidate" && text && this.firstWordsAt === null) this.firstWordsAt = this.now();
+    if (text) this.pending.set(who, `${this.pending.get(who) ?? ""} ${text}`.trim());
+    if (endOfTurn) this.flush(who);
   }
 
-  // ---- candidate (the call's audio) --------------------------------------------
-
-  candidatePartial(text: string): void {
-    if (text.trim() && this.firstWordsAt === null) this.firstWordsAt = this.now();
-    this.emit({ type: "transcript", speaker: "candidate", text: `${this.pendingCandidate} ${text}`.trim(), final: false });
-  }
-
-  candidateFinal(text: string, endOfTurn: boolean): void {
-    if (text && this.firstWordsAt === null) this.firstWordsAt = this.now();
-    if (text) this.pendingCandidate = `${this.pendingCandidate} ${text}`.trim();
-    if (!endOfTurn || !this.pendingCandidate) return;
-    const utterance = this.pendingCandidate;
-    this.pendingCandidate = "";
-    this.pushTurn("candidate", utterance);
+  private flush(who: string): void {
+    const utterance = this.pending.get(who);
+    this.pending.delete(who);
+    const p = this.participants.get(who);
+    if (!utterance || !p) return;
+    if (p.role === "interviewer") {
+      this.closeAnswer();
+      const turn = this.pushTurn(p, utterance);
+      this.plan.interviewerSaid(utterance, turn.at);
+      this.questionEndedAt = turn.at;
+      this.lastQuestionWasQuestion = isQuestionLike(utterance, this.lang);
+      this.emitPlan();
+      return;
+    }
+    this.pushTurn(p, utterance);
+    if (p.role !== "candidate") return;
     this.answer = `${this.answer} ${utterance}`.trim();
     if (wordCount(this.answer) < ANSWER_MIN_WORDS) return;
     // The candidate may only be pausing: comment once they have been quiet for a moment.
     clearTimeout(this.insightTimer);
     const debounce = this.options.insightDebounceMs ?? INSIGHT_DEBOUNCE_MS;
     const answer = this.answer;
-    this.insightTimer = setTimeout(() => void this.comment(answer), debounce);
+    this.insightTimer = setTimeout(() => this.track(this.comment(answer)), debounce);
+  }
+
+  // Shorthands for a single voice per side (no diarization).
+  interviewerPartial(text: string): void {
+    this.heardPartial("mic", text);
+  }
+  interviewerFinal(text: string, endOfTurn: boolean): void {
+    this.heardFinal("mic", text, endOfTurn);
+  }
+  candidatePartial(text: string): void {
+    this.heardPartial("call", text);
+  }
+  candidateFinal(text: string, endOfTurn: boolean): void {
+    this.heardFinal("call", text, endOfTurn);
+  }
+
+  private track(p: Promise<unknown>): void {
+    this.inFlight.add(p);
+    void p.finally(() => this.inFlight.delete(p));
+  }
+
+  /** Resolves once every scheduled insight has finished. */
+  async idle(): Promise<void> {
+    const debounce = this.options.insightDebounceMs ?? INSIGHT_DEBOUNCE_MS;
+    await new Promise((r) => setTimeout(r, debounce + 1));
+    while (this.inFlight.size) await Promise.all([...this.inFlight]);
   }
 
   /** The interviewer spoke again: the previous answer is complete. */
@@ -203,7 +291,7 @@ export class InterviewSession {
     const user = `${renderPlanState(this.plan.state(at), clock)}
 
 ${screen}<recent_conversation>
-${renderTranscript(this.turns, 12)}
+${renderTranscript(this.turns, 12, this.participants)}
 </recent_conversation>
 
 <candidate_answer>
@@ -327,7 +415,7 @@ ${answer}
       .map((s) => `- ${s.id} (${clock(s.spentMs)} of ${clock(s.plannedMs)}): ${s.questions.map((q) => `${q.id} ${q.askedAt === null ? "not asked" : `asked ${clock(q.askedAt)}`}`).join(", ") || "no planned questions"}`)
       .join("\n");
     return `<transcript>
-${renderTranscript(this.turns) || "(empty)"}
+${renderTranscript(this.turns, Infinity, this.participants) || "(empty)"}
 </transcript>
 
 <shared_screen_timeline>
@@ -361,11 +449,30 @@ ${coverage}
 Interview length: ${clock(this.now())}. Report language: ${this.options.notesLanguage ?? "English"}.`;
   }
 
-  async report(signal?: AbortSignal): Promise<Report> {
+  /** Drafts the report; `template` is a report template's source, for its extra sections. */
+  async report(template?: string, signal?: AbortSignal): Promise<Report> {
+    const sections = template ? parseReportTemplate(template).sections : [];
+    const asked = sections.length
+      ? `\n\n<template_sections>\n${sections.map((x) => `- ${x.id} (${x.title}): ${x.instructions}`).join("\n")}\n</template_sections>`
+      : "";
     return this.llm.json(
-      { tier: "smart", system: REPORT_SYSTEM, context: this.context(), user: this.reportInput(), maxTokens: 16000, signal },
+      { tier: "smart", system: REPORT_SYSTEM, context: this.context(), user: this.reportInput() + asked, maxTokens: 16000, signal },
       ReportSchema,
     );
+  }
+
+  /**
+   * Forgets everything that was said and shown. The report is the only thing an interview
+   * leaves behind; after this it can no longer be redrafted.
+   */
+  forget(): void {
+    this.stop();
+    this.turns.length = 0;
+    this.screens.length = 0;
+    this.notes.length = 0;
+    this.code.clear();
+    this.pending.clear();
+    this.answer = "";
   }
 
   stop(): void {

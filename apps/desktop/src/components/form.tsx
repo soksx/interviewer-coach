@@ -39,11 +39,12 @@ export interface Option {
 }
 
 /** A dropdown drawn by the app, so it looks the same on every system and stays inside the panel. */
-export function Choice({ id, value, options, onChange }: { id?: string; value: string; options: Option[]; onChange: (value: string) => void }) {
+export function Choice({ id, value, options, onChange, placeholder }: { id?: string; value: string; options: Option[]; onChange: (value: string) => void; placeholder?: string }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    // An empty value shows the placeholder (Radix treats "" as "nothing selected" only as undefined).
+    <Select value={value || undefined} onValueChange={onChange}>
       <SelectTrigger id={id} className="w-full min-w-0">
-        <SelectValue />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" className="max-h-72">
         {options.map((o) => (

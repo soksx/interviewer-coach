@@ -1,11 +1,37 @@
 import { z } from "zod";
 
-/** Who said something. The candidate is the remote side of the call; the interviewer is you. */
-export type Speaker = "interviewer" | "candidate";
+/**
+ * What a voice is in the interview. Interviewers' questions drive the plan; the candidate's
+ * answers drive insights and the report; observers (a shadowing colleague) are transcribed only.
+ * A voice nobody has identified yet is "unassigned" and treated like an observer until it is.
+ */
+export type Role = "interviewer" | "candidate" | "observer" | "unassigned";
+/** @deprecated Use Role. */
+export type Speaker = Role;
 export type QuestionKind = "behavioral" | "technical" | "code" | "design";
 
+/** Where a voice is heard: your microphone, or the call's audio. */
+export type AudioSourceId = "mic" | "call";
+
+/** One voice in the interview, as told apart by speech-to-text, with the name and role you gave it. */
+export interface Participant {
+  /** "<source>:<voice>", e.g. "call:1". */
+  id: string;
+  source: AudioSourceId;
+  /** Diarized speaker index within the source's stream. */
+  voice: number;
+  name: string;
+  role: Role;
+  /** The first thing this voice said, to help recognise it. */
+  sample: string;
+  /** The role and name were set by hand (or by the defaults, when false). */
+  confirmed: boolean;
+}
+
 export interface Turn {
-  speaker: Speaker;
+  speaker: Role;
+  /** Participant id. */
+  who: string;
   text: string;
   /** ms since the interview started. */
   at: number;
@@ -109,8 +135,11 @@ export interface IntegritySignal {
 // ---- events --------------------------------------------------------------------
 
 export type CoachEvent =
-  | { type: "transcript"; speaker: Speaker; text: string; final: boolean }
+  | { type: "transcript"; who: string; speaker: Role; text: string; final: boolean }
   | { type: "turn"; turn: Turn }
+  | { type: "participant"; participant: Participant; isNew: boolean }
+  /** Earlier turns changed role because a voice was reassigned. */
+  | { type: "turns"; turns: Turn[] }
   | { type: "plan"; plan: import("./plan.ts").PlanState }
   | { type: "insight"; id: string; raw: string; insight: Insight; done: boolean; timing?: Timing }
   | { type: "screen"; observation: ScreenObservation; at: number; isNew: boolean }

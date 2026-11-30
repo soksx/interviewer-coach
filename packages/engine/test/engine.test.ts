@@ -2,6 +2,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   CodeTracker,
+  DEFAULT_REPORT_TEMPLATE,
+  dominantSpeaker,
+  guideInfo,
+  parseReportTemplate,
+  renderReport,
+  renderTemplate,
+  TemplateError,
   diffCode,
   GuideError,
   guideQuestions,
@@ -15,13 +22,13 @@ import {
   parseInsight,
   PlanTracker,
   renderGuide,
-  renderReportMarkdown,
   type CoachEvent,
   type ScreenObservation,
 } from "../src/index.ts";
 
-const GUIDE_SOURCE = readFileSync(new URL("../../../guides/backend-senior.md", import.meta.url), "utf8");
-const guide = parseGuide(GUIDE_SOURCE);
+const guideFile = (id: string) => readFileSync(new URL(`../../../guides/${id}.md`, import.meta.url), "utf8");
+const GUIDE_SOURCE = guideFile("backend-senior");
+const guide = parseGuide(GUIDE_SOURCE, guideFile);
 
 // ---- guide ----------------------------------------------------------------------
 
@@ -31,8 +38,13 @@ test("reads a guide from Markdown with YAML front matter", () => {
   expect(guide.sections[1]!.exercise?.kind).toBe("code");
   // Question ids default to "<section>.<n>".
   expect(guideQuestions(guide)[0]!.id).toBe("intro.1");
-  // The Markdown body becomes the notes.
+  // The Markdown body becomes the notes; a base guide's notes come first.
   expect(guide.notes).toContain("public API gateway");
+  expect(guide.notes.indexOf("Shared notes")).toBeLessThan(guide.notes.indexOf("public API gateway"));
+  // Inherited from base-technical.
+  expect(guide.scale.labels).toEqual(["Strong no", "Lean no", "Lean yes", "Strong yes"]);
+  expect(guide.rules.length).toBeGreaterThan(2);
+  expect(guide.language).toBe("en");
   expect(renderGuide(guide)).toContain("Reference (never reveal)");
 });
 
@@ -61,6 +73,73 @@ sections: [{id: s, title: S, minutes: 5, questions: [{ask: Why?, competencies: [
     expect(issues).toContain("scale.labels");
   }
   expect(() => parseGuide("---\nid: x\n---\n")).toThrow(GuideError);
+});
+
+test("extends: objects merge, lists are replaced, cycles and missing bases are errors", () => {
+  const files: Record<string, string> = {
+    base: `id: base\nabstract: true\nscale: {min: 1, max: 5}\nrules: [a, b]\nintegrity: {allowed: [docs], watchFor: [x]}`,
+    child: `id: child\nextends: base\ntitle: C\nrules: [c]\nintegrity: {allowed: [docs, google]}\ncompetencies: [{id: k, name: K}]\nsections: [{id: s, title: S, minutes: 5}]`,
+    loop: `id: loop\nextends: loop2`,
+    loop2: `id: loop2\nextends: loop`,
+  };
+  const g = parseGuide(files.child!, (id) => files[id]);
+  expect(g.scale.max).toBe(5);
+  expect(g.rules).toEqual(["c"]);
+  expect(g.integrity).toEqual({ allowed: ["docs", "google"], watchFor: ["x"] });
+  expect(() => parseGuide(files.loop!, (id) => files[id])).toThrow(/circular/);
+  expect(() => parseGuide(files.child!)).toThrow(/not found/);
+  expect(guideInfo(files.base!)).toEqual({ id: "base", title: "base", abstract: true, extends: null });
+});
+
+// ---- report templates ----------------------------------------------------------
+
+test("renders the Mustache subset used by report templates", () => {
+  const out = renderTemplate("# {{a.b}}\n{{#list}}\n- {{name}} of {{owner}}\n{{/list}}\n{{^none}}\nempty\n{{/none}}\n{{#flag}}yes{{/flag}}{{#zero}}no{{/zero}}", {
+    a: { b: "T" },
+    owner: "me",
+    list: [{ name: "x" }, { name: "y" }],
+    none: [],
+    flag: true,
+    zero: 0,
+  });
+  expect(out).toBe("# T\n- x of me\n- y of me\nempty\nyes\n");
+  expect(() => renderTemplate("{{#a}}x", {})).toThrow(TemplateError);
+  expect(() => renderTemplate("{{#a}}x{{/b}}", {})).toThrow(TemplateError);
+  expect(() => parseReportTemplate("no front matter")).toThrow(TemplateError);
+  expect(parseReportTemplate(DEFAULT_REPORT_TEMPLATE).sections.map((x) => x.id)).toEqual(["committee"]);
+});
+
+// ---- voices -------------------------------------------------------------------
+
+test("diarization: the dominant voice of a segment", () => {
+  expect(dominantSpeaker([{ speaker: 1 }, { speaker: 0 }, { speaker: 1 }])).toBe(1);
+  expect(dominantSpeaker([{}, {}])).toBeUndefined();
+});
+
+test("voices get default roles, can be named and reassigned, and earlier turns follow", async () => {
+  const events: CoachEvent[] = [];
+  const session = new InterviewSession(new MockLLM(0), (e) => events.push(e), guide, { insightDebounceMs: 0 });
+  session.start();
+  // A co-interviewer on the call (voice 1) asks a planned question before anyone has said who they are.
+  session.heardFinal("call", "Tell me about an incident you were part of. What happened and what changed afterwards?", true, 1);
+  expect(session.participants.get("call:1")).toMatchObject({ role: "unassigned", name: "Voice 2" });
+  expect(session.plan.state(0).sections[0]!.questions[1]!.askedAt).toBeNull();
+  // The candidate (voice 0 on the call) answers.
+  session.heardFinal("call", "We had an outage and I led the postmortem.", true, 0);
+  expect(session.participants.get("call:0")!.role).toBe("candidate");
+
+  session.setParticipant("call:1", { name: "Marta", role: "interviewer" });
+  expect(session.turns[0]!.speaker).toBe("interviewer");
+  // The question now counts as asked.
+  expect(session.plan.state(0).sections[0]!.questions[1]!.askedAt).not.toBeNull();
+  expect(events.some((e) => e.type === "turns")).toBe(true);
+  expect(session.reportInput()).toContain("Interviewer (Marta): Tell me about an incident");
+
+  // An observer is transcribed but never commented on.
+  session.setParticipant("call:0", { role: "observer" });
+  session.heardFinal("call", "I am just shadowing this interview today to learn how the team runs it, carry on please.", true, 0);
+  await session.idle();
+  expect(events.some((e) => e.type === "insight")).toBe(false);
 });
 
 // ---- plan -----------------------------------------------------------------------
@@ -126,6 +205,17 @@ test("tells typing from a pasted block", () => {
   expect(judgePaste(paste).burst).toBe(true);
   // An unchanged screen is not a new snapshot.
   expect(tracker.observe(30_000, "rate limiter", "python", [...typed, "    while q and q[0] <= ts - W:", ...block].join("\n"))).toBeNull();
+});
+
+test("a block appearing after the code sat unchanged is timed from the last read, not the last change", () => {
+  const tracker = new CodeTracker();
+  tracker.observe(0, "t", "python", "class A:\n    pass");
+  // Read again 90 s later: unchanged.
+  expect(tracker.observe(90_000, "t", "python", "class A:\n    pass")).toBeNull();
+  const block = Array.from({ length: 16 }, (_, i) => `    def method_${i}(self, value): return compute(value, ${i})`);
+  const jump = tracker.observe(98_000, "t", "python", ["class A:", "    pass", ...block].join("\n"))!;
+  expect(jump.sincePrevMs).toBe(8000);
+  expect(judgePaste(jump).burst).toBe(true);
 });
 
 test("scrolling is not a paste", () => {
@@ -202,11 +292,22 @@ FLAG: Long silence then a very polished answer; ask for a concrete number.`;
   expect(input).toContain("ChatGPT chat panel");
   expect(input).toContain("Explained the deque clearly");
 
-  const report = await session.report();
+  const report = await session.report(DEFAULT_REPORT_TEMPLATE);
   expect(report.competencies.map((c) => c.id)).toEqual(guide.competencies.map((c) => c.id));
-  const md = renderReportMarkdown(report, guide, { candidate: "Ana", date: "2026-11-30", durationMs: session.now() });
+  // The template asked for its own section, and the model wrote it.
+  expect(report.sections).toEqual([{ id: "committee", text: "Demo mode." }]);
+  const md = renderReport(report, guide, { candidate: "Ana", date: "2026-11-30", durationMs: session.now() });
   expect(md).toContain("# Senior Backend Engineer, technical interview: Ana");
   expect(md).toContain("Insufficient evidence");
+  expect(md).toContain("| Problem solving | 3 | not assessed | low |");
+  // A custom template.
+  const custom = `---\nid: short\nname: Short\n---\n{{candidate}}: {{decision}}{{#competencies}} · {{name}} {{score}}{{/competencies}}`;
+  expect(renderReport(report, guide, { candidate: "Ana", date: "", durationMs: 0 }, custom)).toStartWith("Ana: Insufficient evidence · Problem solving not assessed");
+
+  // After the report, nothing of the interview is kept.
+  session.forget();
+  expect(session.turns).toHaveLength(0);
+  expect(session.reportInput()).not.toContain("Walk me through");
 });
 
 test("short replies do not trigger an insight", async () => {

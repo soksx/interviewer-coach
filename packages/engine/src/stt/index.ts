@@ -5,6 +5,7 @@ import type { SttProvider } from "./types.ts";
 
 export * from "./types.ts";
 export { deepgram, deepgramFlux };
+export { dominantSpeaker } from "./deepgram.ts";
 
 export const STT_PROVIDERS: Record<string, SttProvider> = {
   [deepgram.id]: deepgram,

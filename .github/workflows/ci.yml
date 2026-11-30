@@ -64,6 +64,9 @@ jobs:
       - name: Validate interview guides
         run: bun run guide validate guides/*.md
 
+      - name: Evals (offline suites)
+        run: bun run eval
+
       - name: Build the app
         run: bun run build -- --debug ${{ matrix.build }}
 

@@ -53,6 +53,18 @@ export interface Placement {
 
 export type AudioSource = "system" | "mic";
 
+export type LibraryKind = "guides" | "report-templates";
+
+export interface LibraryEntry {
+  name: string;
+  /** ms since 1970. */
+  modified: number;
+}
+
+/** Browser preview: the library lives in localStorage. */
+const previewLibrary = (kind: LibraryKind): Record<string, string> => JSON.parse(localStorage.getItem(`coach.library.${kind}`) ?? "{}") as Record<string, string>;
+const savePreviewLibrary = (kind: LibraryKind, files: Record<string, string>) => localStorage.setItem(`coach.library.${kind}`, JSON.stringify(files));
+
 export const native = {
   async loadConfig(): Promise<Partial<Config>> {
     if (!isTauri) return JSON.parse(localStorage.getItem("coach.config") ?? "{}") as Partial<Config>;
@@ -118,6 +130,30 @@ export const native = {
     if (!path) return false;
     await invoke("write_text", { path, contents });
     return true;
+  },
+  // ---- library: guides and report templates as files ----
+  async libraryList(root: string, kind: LibraryKind): Promise<LibraryEntry[]> {
+    if (!isTauri) return Object.keys(previewLibrary(kind)).sort().map((name) => ({ name, modified: 0 }));
+    return invoke<LibraryEntry[]>("library_list", { root, kind });
+  },
+  async libraryRead(root: string, kind: LibraryKind, name: string): Promise<string> {
+    if (!isTauri) return previewLibrary(kind)[name] ?? "";
+    return invoke<string>("library_read", { root, kind, name });
+  },
+  async libraryWrite(root: string, kind: LibraryKind, name: string, contents: string): Promise<void> {
+    if (!isTauri) return savePreviewLibrary(kind, { ...previewLibrary(kind), [name]: contents });
+    await invoke("library_write", { root, kind, name, contents });
+  },
+  async libraryDelete(root: string, kind: LibraryKind, name: string): Promise<void> {
+    if (!isTauri) {
+      const files = previewLibrary(kind);
+      delete files[name];
+      return savePreviewLibrary(kind, files);
+    }
+    await invoke("library_delete", { root, kind, name });
+  },
+  async libraryPath(root: string, kind: LibraryKind): Promise<string> {
+    return isTauri ? invoke<string>("library_path", { root, kind }) : `(browser storage)/${kind}`;
   },
   /** Starts capture and delivers 16 kHz mono PCM16 chunks. Resolves with the sample rate. */
   async startAudio(source: AudioSource, onPcm: (chunk: ArrayBuffer) => void): Promise<number> {

@@ -2,12 +2,17 @@
   "name": "interviewer-coach",
   "private": true,
   "packageManager": "bun@1.4.4",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "evals"
+  ],
   "scripts": {
     "dev": "bun run --cwd apps/desktop tauri dev",
     "build": "bun run --cwd apps/desktop tauri build",
-    "test": "bun test packages/engine apps/desktop/test",
-    "typecheck": "bun run --cwd packages/engine typecheck && bun run --cwd apps/desktop typecheck",
-    "guide": "bun run packages/engine/src/cli.ts"
+    "test": "bun test packages/engine apps/desktop/test evals/src",
+    "typecheck": "bun run --cwd packages/engine typecheck && bun run --cwd evals typecheck && bun run --cwd apps/desktop typecheck",
+    "guide": "bun run packages/engine/src/cli.ts",
+    "eval": "bun run evals/src/cli.ts"
   }
 }

@@ -1,6 +1,6 @@
-import type { CandidateBrief, CodeSnapshot, Effort, Guide, Insight, IntegritySignal, PlanState, Report, ScreenObservation, Timing, Turn } from "@coach/engine";
+import type { CandidateBrief, CodeSnapshot, Effort, Guide, Insight, IntegritySignal, Participant, PlanState, Report, ScreenObservation, Timing, Turn } from "@coach/engine";
 import { create } from "zustand";
-import type { DisplayInfo, MeetingTarget } from "./native";
+import type { DisplayInfo, LibraryEntry, MeetingTarget } from "./native";
 
 /**
  * Live: what the candidate just showed and what to ask next. Plan: the guide and where the
@@ -51,6 +51,14 @@ export interface Config {
   opacity: number;
   /** Your name, printed on reports. */
   interviewerName: string;
+  /** Tell apart several voices on the call (a co-interviewer, an observer) so each can be named. */
+  diarize: boolean;
+  /** Folder holding `guides/` and `report-templates/`; empty for the app's own data folder. */
+  libraryRoot: string;
+  /** File name of the report template in the library. */
+  reportTemplate: string;
+  /** Forget the transcript and screen reads once the report is saved: the report is all that remains. */
+  forgetAfterSave: boolean;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -78,6 +86,10 @@ export const DEFAULT_CONFIG: Config = {
   glass: "auto",
   opacity: 0.78,
   interviewerName: "",
+  diarize: true,
+  libraryRoot: "",
+  reportTemplate: "default.md",
+  forgetAfterSave: true,
 };
 
 export interface InsightItem {
@@ -102,7 +114,11 @@ interface State {
   // ---- preparation ----
   /** The guide file's text, as loaded or edited. */
   guideSource: string;
+  /** Its file name in the library ("" when not saved there). */
   guideName: string;
+  /** The guide text differs from the library file. */
+  guideDirty: boolean;
+  library: { guides: LibraryEntry[]; templates: LibraryEntry[]; path: string };
   guide: Guide | null;
   guideError: string | null;
   candidateName: string;
@@ -114,8 +130,10 @@ interface State {
   // ---- the interview ----
   /** True once the interview clock has started; stays true after stopping, until a new interview. */
   started: boolean;
-  /** Live captions per speaker (the utterance in progress). */
-  captions: { interviewer: string; candidate: string };
+  /** The utterance in progress, by participant id. */
+  captions: Record<string, string>;
+  /** Every voice heard, with the name and role you gave it. */
+  participants: Participant[];
   turns: Turn[];
   insights: InsightItem[];
   plan: PlanState | null;
@@ -128,6 +146,12 @@ interface State {
   notes: { at: number; text: string }[];
   report: Report | null;
   reporting: boolean;
+  /** The interview's length when the report was written. */
+  reportDurationMs: number;
+  /** The transcript was forgotten after saving the report: it can no longer be redrafted. */
+  forgotten: boolean;
+  /** The report template being edited in the Report view, or null when not editing. */
+  templateDraft: string | null;
 
   // ---- environment ----
   meetingApps: MeetingTarget[];
@@ -156,7 +180,8 @@ const saved = <T>(key: string, fallback: T): T => {
 
 export const INTERVIEW_RESET = {
   started: false,
-  captions: { interviewer: "", candidate: "" },
+  captions: {},
+  participants: [],
   turns: [],
   insights: [],
   plan: null,
@@ -167,6 +192,9 @@ export const INTERVIEW_RESET = {
   notes: [],
   report: null,
   reporting: false,
+  reportDurationMs: 0,
+  forgotten: false,
+  templateDraft: null,
 } satisfies Partial<State>;
 
 export const useStore = create<State>((set) => ({
@@ -179,6 +207,8 @@ export const useStore = create<State>((set) => ({
   config: DEFAULT_CONFIG,
   guideSource: localStorage.getItem("coach.guide") ?? "",
   guideName: localStorage.getItem("coach.guideName") ?? "",
+  guideDirty: false,
+  library: { guides: [], templates: [], path: "" },
   guide: null,
   guideError: null,
   candidateName: localStorage.getItem("coach.candidate") ?? "",

@@ -72,11 +72,19 @@ export function judgePaste(s: CodeSnapshot): PasteJudgement {
 
 export class CodeTracker {
   readonly snapshots: CodeSnapshot[] = [];
+  /**
+   * When each title was last read, changed or not. A jump is timed from the last read that still
+   * showed the old code, not from the last change: otherwise code that sat unchanged for minutes
+   * and then appeared in one block would look like slow typing.
+   */
+  private lastSeen = new Map<string, number>();
 
   /** Records what is on screen; returns the snapshot, or null when nothing changed. */
   observe(at: number, title: string, language: string, text: string): CodeSnapshot | null {
     if (!text.trim()) return null;
     const previous = [...this.snapshots].reverse().find((s) => s.title === title);
+    const seenAt = this.lastSeen.get(title);
+    this.lastSeen.set(title, at);
     const diff = previous ? diffCode(previous.text, text) : { added: meaningfulLines(text).length, removed: 0, addedChars: 0 };
     if (previous && diff.added === 0 && diff.removed === 0) return null;
     const snapshot: CodeSnapshot = {
@@ -86,10 +94,15 @@ export class CodeTracker {
       text,
       lines: meaningfulLines(text).length,
       ...diff,
-      sincePrevMs: previous ? at - previous.at : 0,
+      sincePrevMs: previous ? at - (seenAt ?? previous.at) : 0,
     };
     this.snapshots.push(snapshot);
     return snapshot;
+  }
+
+  clear(): void {
+    this.snapshots.length = 0;
+    this.lastSeen.clear();
   }
 
   /** The last snapshot of each title: the code as it was left. */

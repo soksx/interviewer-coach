@@ -7,14 +7,19 @@ export interface SttOptions {
   language: string;
   /** Domain terms to boost (company, product and technology names). */
   keyterms?: string[];
+  /** Tell voices apart within the stream, and report which one spoke. Providers that cannot do it ignore it. */
+  diarize?: boolean;
 }
 
 export interface SttHandlers {
   onOpen?(): void;
-  /** Interim hypothesis for the utterance in progress; replaces the previous partial. */
-  onPartial(text: string): void;
+  /**
+   * Interim hypothesis for the utterance in progress; replaces the previous partial. `voice` is
+   * the diarized speaker index within this stream (0, 1, ...), when diarization is on.
+   */
+  onPartial(text: string, voice?: number): void;
   /** Finalized segment. `endOfTurn` is true when the speaker paused long enough to be done. */
-  onFinal(text: string, endOfTurn: boolean): void;
+  onFinal(text: string, endOfTurn: boolean, voice?: number): void;
   onError(message: string): void;
   onClose?(): void;
 }

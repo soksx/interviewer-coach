@@ -3,12 +3,16 @@ import {
   CUSTOM_PROVIDER,
   DEFAULT_STT,
   describeLlmError,
+  DEFAULT_REPORT_TEMPLATE,
   extractBrief,
   GuideError,
+  guideInfo,
   InterviewSession,
   MockLLM,
   parseGuide,
-  renderReportMarkdown,
+  parseReportTemplate,
+  renderReport,
+  type Role,
   STT_PROVIDERS,
   sttLanguage,
   tierReady,
@@ -24,7 +28,9 @@ import { watchLayout } from "./layout";
 import { watchMeetings } from "./meeting";
 import { platform } from "./platform";
 import { watchScreen } from "./screenWatch";
-import { native, type AudioSource } from "./native";
+import { native, type AudioSource, type LibraryKind } from "./native";
+import baseTechnicalGuide from "../../../guides/base-technical.md?raw";
+import backendSeniorGuide from "../../../guides/backend-senior.md?raw";
 import { DEFAULT_CONFIG, INTERVIEW_RESET, useStore, type Config } from "./store";
 
 const { getState: get, setState: set } = useStore;
@@ -35,6 +41,17 @@ const streams = new Map<AudioSource, SttStream>();
 let ticker: ReturnType<typeof setInterval> | undefined;
 /** The user chose to run this interview without a guide. Asked again for the next one. */
 let guideWaived = false;
+
+/** Guides in the library by id, so `extends` can be resolved while a guide is edited. */
+const guideSources = new Map<string, string>();
+/** Report templates in the library by file name. */
+const templateSources = new Map<string, string>();
+
+/** What a new library starts with. */
+const SEED: Record<LibraryKind, Record<string, string>> = {
+  guides: { "base-technical.md": baseTechnicalGuide, "backend-senior.md": backendSeniorGuide },
+  "report-templates": { "default.md": DEFAULT_REPORT_TEMPLATE },
+};
 
 /** Used when there is no guide: a minimal one, so the timeline, insights and report still work. */
 const FREEFORM_GUIDE = `---
@@ -52,10 +69,18 @@ No guide was prepared. Judge only what the candidate says and shows.`;
 function onEvent(e: CoachEvent): void {
   switch (e.type) {
     case "transcript":
-      if (!e.final) set((s) => ({ captions: { ...s.captions, [e.speaker]: e.text } }));
+      if (!e.final) set((s) => ({ captions: { ...s.captions, [e.who]: e.text } }));
       break;
     case "turn":
-      set((s) => ({ turns: [...s.turns, e.turn], captions: { ...s.captions, [e.turn.speaker]: "" } }));
+      set((s) => ({ turns: [...s.turns, e.turn], captions: { ...s.captions, [e.turn.who]: "" } }));
+      break;
+    case "turns":
+      set({ turns: e.turns });
+      break;
+    case "participant":
+      set((s) => ({
+        participants: e.isNew ? [...s.participants, e.participant] : s.participants.map((p) => (p.id === e.participant.id ? e.participant : p)),
+      }));
       break;
     case "plan":
       set({ plan: e.plan });
@@ -121,6 +146,8 @@ function newSession(): InterviewSession {
   const { config, guide, brief } = get();
   const uiCode = uiLanguageCode(config.uiLanguage);
   session = new InterviewSession(llm, onEvent, guide ?? parseGuide(FREEFORM_GUIDE), {
+    // You are named after the setting.
+    participants: config.interviewerName ? [{ source: "mic", voice: 0, name: config.interviewerName, role: "interviewer" }] : undefined,
     language: interviewLanguage(config, guide ?? parseGuide(FREEFORM_GUIDE)),
     notesLanguage: UI_LANGUAGES.find((l) => l.code === uiCode)?.english ?? "English",
   });
@@ -153,7 +180,7 @@ function loadGuide(source: string): Guide | null {
     return null;
   }
   try {
-    const guide = parseGuide(source);
+    const guide = parseGuide(source, (id) => guideSources.get(id));
     set({ guide, guideError: null });
     return guide;
   } catch (e) {
@@ -162,17 +189,27 @@ function loadGuide(source: string): Guide | null {
   }
 }
 
-/** The call's audio is the candidate; your microphone is you. */
+/**
+ * The call's audio is the candidate (and anyone else on the call, told apart by voice); your
+ * microphone is you.
+ */
 async function openSource(source: AudioSource, s: InterviewSession): Promise<void> {
   const { config, brief, guide } = get();
   const provider = STT_PROVIDERS[config.sttProvider] ?? STT_PROVIDERS[DEFAULT_STT]!;
-  const candidate = source === "system";
+  const from = source === "system" ? "call" : "mic";
   const language = guide ? interviewLanguage(config, guide) : config.language === "guide" ? "auto" : config.language;
   const stt = provider.open(
-    { apiKey: config.deepgramKey, baseUrl: config.sttUrl, sampleRate: 16000, language: sttLanguage(language), keyterms: brief?.keyterms },
     {
-      onPartial: (text) => (candidate ? s.candidatePartial(text) : s.interviewerPartial(text)),
-      onFinal: (text, endOfTurn) => (candidate ? s.candidateFinal(text, endOfTurn) : s.interviewerFinal(text, endOfTurn)),
+      apiKey: config.deepgramKey,
+      baseUrl: config.sttUrl,
+      sampleRate: 16000,
+      language: sttLanguage(language),
+      keyterms: brief?.keyterms,
+      diarize: from === "call" && config.diarize,
+    },
+    {
+      onPartial: (text, voice) => s.heardPartial(from, text, voice),
+      onFinal: (text, endOfTurn, voice) => s.heardFinal(from, text, endOfTurn, voice),
       onError: (message) => set({ error: message }),
     },
   );
@@ -189,12 +226,25 @@ async function stopAudio(): Promise<void> {
   clearInterval(ticker);
 }
 
+/** The selected report template's source (the built-in one if it is missing or broken). */
+function templateSource(): string {
+  const source = templateSources.get(get().config.reportTemplate);
+  if (!source) return DEFAULT_REPORT_TEMPLATE;
+  try {
+    parseReportTemplate(source);
+    return source;
+  } catch {
+    return DEFAULT_REPORT_TEMPLATE;
+  }
+}
+
 export const coach = {
   async init(): Promise<void> {
     const saved = (await native.loadConfig().catch(() => ({}))) as Partial<Config>;
     const config: Config = { ...DEFAULT_CONFIG, ...saved, keys: { ...saved.keys } };
     set({ config });
     rebuildLlm(config);
+    await coach.refreshLibrary();
     loadGuide(get().guideSource);
     await applyStreamSafe(config.streamSafe);
     await applyGlass(config.glass);
@@ -216,6 +266,10 @@ export const coach = {
     if ("glass" in patch) await applyGlass(config.glass);
     const affectsLlm = ["keys", "fastProvider", "smartProvider", "customUrl", "fastModel", "smartModel", "smartEffort", "uiLanguage"].some((k) => k in patch);
     if (affectsLlm) rebuildLlm(config);
+    if ("libraryRoot" in patch) {
+      await coach.refreshLibrary();
+      loadGuide(get().guideSource);
+    }
   },
 
   async toggleCollapsed(): Promise<void> {
@@ -227,7 +281,7 @@ export const coach = {
     if (get().listening) {
       await stopAudio();
       guideWaived = false;
-      set({ listening: false, captions: { interviewer: "", candidate: "" } });
+      set({ listening: false, captions: {} });
       return;
     }
     if (!get().guide && !guideWaived && !get().started) {
@@ -305,6 +359,11 @@ export const coach = {
     set({ notes: [...session.notes] });
   },
 
+  /** Names a voice or changes its role; earlier turns follow. */
+  setParticipant(id: string, patch: { name?: string; role?: Role }): void {
+    session?.setParticipant(id, patch);
+  },
+
   moveTo(sectionId: string): void {
     session?.moveTo(sectionId);
   },
@@ -315,20 +374,92 @@ export const coach = {
 
   // ---- preparation ----
 
-  setGuideSource(source: string, name = get().guideName): void {
+  setGuideSource(source: string, name = get().guideName, dirty = true): void {
     localStorage.setItem("coach.guide", source);
     localStorage.setItem("coach.guideName", name);
-    set({ guideSource: source, guideName: name });
+    set({ guideSource: source, guideName: name, guideDirty: dirty });
     loadGuide(source);
   },
 
+  /** Imports a guide file from anywhere; it can then be saved into the library. */
   async openGuide(): Promise<void> {
     try {
       const file = await native.openText(t("dialog.pickGuide"), ["md", "markdown", "yaml", "yml"]);
-      if (file) coach.setGuideSource(file.text, file.name);
+      if (file) coach.setGuideSource(file.text, "", true);
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
     }
+  },
+
+  // ---- library ----
+
+  /**
+   * Reads the library's guides and report templates. A library with no files of a kind gets the
+   * bundled examples, so there is always something to start from.
+   */
+  async refreshLibrary(): Promise<void> {
+    const root = get().config.libraryRoot;
+    try {
+      for (const kind of ["guides", "report-templates"] as const) {
+        if ((await native.libraryList(root, kind)).length) continue;
+        for (const [name, contents] of Object.entries(SEED[kind])) await native.libraryWrite(root, kind, name, contents);
+      }
+      const [guides, templates, path] = await Promise.all([
+        native.libraryList(root, "guides"),
+        native.libraryList(root, "report-templates"),
+        native.libraryPath(root, "guides"),
+      ]);
+      guideSources.clear();
+      for (const g of guides) {
+        const source = await native.libraryRead(root, "guides", g.name);
+        const id = guideInfo(source)?.id;
+        if (id) guideSources.set(id, source);
+      }
+      templateSources.clear();
+      for (const tpl of templates) templateSources.set(tpl.name, await native.libraryRead(root, "report-templates", tpl.name));
+      set({ library: { guides, templates, path: path.replace(/[\\/]guides$/, "") } });
+    } catch (e) {
+      set({ error: t("error.library", { reason: e instanceof Error ? e.message : String(e) }) });
+    }
+  },
+
+  async loadGuideFromLibrary(name: string): Promise<void> {
+    const source = await native.libraryRead(get().config.libraryRoot, "guides", name).catch((e: unknown) => {
+      set({ error: String(e) });
+      return null;
+    });
+    if (source !== null) coach.setGuideSource(source, name, false);
+  },
+
+  /**
+   * Saves the guide into the library. `asId` saves a copy under a new id (and file name), the way
+   * to start a new guide from an existing one.
+   */
+  async saveGuide(asId?: string): Promise<void> {
+    let source = get().guideSource;
+    const info = guideInfo(source);
+    if (!info?.id) return set({ error: t("error.guideNeedsId") });
+    let id = info.id;
+    if (asId) {
+      id = asId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!id) return;
+      source = source.replace(/^(\uFEFF?(?:---[ \t]*\r?\n)?(?:[\s\S]*?\n)?)id:[^\n]*/, `$1id: ${id}`);
+    }
+    const name = `${id}.md`;
+    try {
+      await native.libraryWrite(get().config.libraryRoot, "guides", name, source);
+      coach.setGuideSource(source, name, false);
+      await coach.refreshLibrary();
+      loadGuide(source);
+    } catch (e) {
+      set({ error: String(e) });
+    }
+  },
+
+  async deleteGuide(name: string): Promise<void> {
+    await native.libraryDelete(get().config.libraryRoot, "guides", name).catch((e: unknown) => set({ error: String(e) }));
+    if (get().guideName === name) set({ guideName: "", guideDirty: true });
+    await coach.refreshLibrary();
   },
 
   setCandidate(patch: { candidateName?: string; cv?: string; jobOffer?: string }): void {
@@ -371,11 +502,39 @@ export const coach = {
 
   // ---- report ----
 
+  templateSource,
+
+  /** Saves the template being edited; returns the problem if it does not parse. */
+  async saveTemplate(source: string): Promise<string | null> {
+    try {
+      parseReportTemplate(source);
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    const name = get().config.reportTemplate || "default.md";
+    try {
+      await native.libraryWrite(get().config.libraryRoot, "report-templates", name, source);
+      templateSources.set(name, source);
+      set({ templateDraft: null });
+      await coach.refreshLibrary();
+      return null;
+    } catch (e) {
+      return String(e);
+    }
+  },
+
+  /** Saves the template being edited as a new file and selects it. */
+  async saveTemplateAs(name: string, source: string): Promise<string | null> {
+    const file = `${name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "template"}.md`;
+    await coach.updateConfig({ reportTemplate: file });
+    return coach.saveTemplate(source);
+  },
+
   async writeReport(): Promise<void> {
-    if (!session) return;
+    if (!session || get().forgotten) return;
     set({ reporting: true, error: null, tab: "report", collapsed: false });
     try {
-      set({ report: await session.report() });
+      set({ report: await session.report(templateSource()), reportDurationMs: session.now() });
     } catch (e) {
       set({ error: describeLlmError(e) });
     } finally {
@@ -383,22 +542,44 @@ export const coach = {
     }
   },
 
-  reportMarkdown(): string {
-    const { report, candidateName, config } = get();
+  /** The report through the selected template. Throws TemplateError for a broken template. */
+  reportMarkdown(template: string = templateSource()): string {
+    const { report, candidateName, config, reportDurationMs } = get();
     if (!report || !session) return "";
-    return renderReportMarkdown(report, session.guide, {
-      candidate: candidateName || get().brief?.name || t("report.candidate"),
-      interviewer: config.interviewerName || undefined,
-      date: new Date().toISOString().slice(0, 10),
-      durationMs: session.now(),
-    });
+    return renderReport(
+      report,
+      session.guide,
+      {
+        candidate: candidateName || get().brief?.name || t("report.candidate"),
+        interviewer: config.interviewerName || undefined,
+        date: new Date().toISOString().slice(0, 10),
+        durationMs: reportDurationMs,
+      },
+      template,
+    );
   },
 
+  /**
+   * Saves the report as Markdown. With "forget after saving" on (the default), the transcript,
+   * screen reads and notes are then dropped from memory: the report is all the interview leaves.
+   */
   async saveReport(): Promise<void> {
     const md = coach.reportMarkdown();
     if (!md) return;
     const name = `${(get().candidateName || "candidate").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}-${session?.guide.id ?? "interview"}.md`;
-    await native.saveText(name, md).catch((e) => set({ error: String(e) }));
+    try {
+      const saved = await native.saveText(name, md);
+      if (saved && get().config.forgetAfterSave) coach.forget();
+    } catch (e) {
+      set({ error: String(e) });
+    }
+  },
+
+  /** Drops the transcript, screen reads and notes; keeps the report on screen. */
+  forget(): void {
+    if (get().listening) void coach.toggleListening();
+    session?.forget();
+    set({ turns: [], captions: {}, insights: [], screen: null, code: [], notes: [], forgotten: true });
   },
 };
 

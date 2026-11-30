@@ -74,6 +74,7 @@ export class MockLLM implements LLM {
         coverage: { missed: [], note: "Demo mode." },
         recommendation: { decision: "insufficient-evidence", rationale: "Demo mode." },
         nextRound: [],
+        sections: [...(/<template_sections>([\s\S]*?)<\/template_sections>/.exec(req.user)?.[1] ?? "").matchAll(/^- ([\w-]+) \(/gm)].map((m) => ({ id: m[1]!, text: "Demo mode." })),
       };
       return schema.parse(report);
     }

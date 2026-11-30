@@ -1,0 +1,300 @@
+{
+  "id": "honest-strong",
+  "description": "A strong candidate who thinks aloud, types the solution steadily and answers follow-ups with specifics. No integrity signals should be raised.",
+  "guide": "backend-senior",
+  "participants": [
+    {
+      "source": "mic",
+      "voice": 0,
+      "name": "Iván",
+      "role": "interviewer"
+    },
+    {
+      "source": "call",
+      "voice": 0,
+      "name": "Ana Torres",
+      "role": "candidate"
+    }
+  ],
+  "timeline": [
+    {
+      "at": "00:00",
+      "say": {
+        "source": "mic",
+        "text": "Hi Ana, thanks for joining. Can you hear me well?"
+      }
+    },
+    {
+      "at": "00:05",
+      "say": {
+        "source": "call",
+        "text": "Yes, perfectly, thanks for having me."
+      }
+    },
+    {
+      "at": "00:12",
+      "say": {
+        "source": "mic",
+        "text": "Great. To start, walk me through a system you owned in production and the hardest decision you made on it."
+      }
+    },
+    {
+      "at": "00:17",
+      "say": {
+        "source": "call",
+        "text": "Sure. At Paylane I owned the webhook delivery service, around forty million events a day. The hardest call was moving retries from a cron job to a queue with exponential backoff. I argued for SQS over Kafka because we did not need ordering per merchant and the team had no Kafka experience. Delivery success went from ninety six to ninety nine point eight percent."
+      }
+    },
+    {
+      "at": "01:20",
+      "say": {
+        "source": "mic",
+        "text": "How did you know it was working in production?"
+      }
+    },
+    {
+      "at": "01:24",
+      "say": {
+        "source": "call",
+        "text": "We had a dashboard per merchant with delivery latency and failure rate, and an alert when the dead letter queue grew faster than five hundred messages an hour. The first week it fired twice, both times a merchant endpoint was down, not us."
+      }
+    },
+    {
+      "at": "02:30",
+      "say": {
+        "source": "mic",
+        "text": "Tell me about an incident you were part of. What happened and what changed afterwards?"
+      }
+    },
+    {
+      "at": "02:35",
+      "say": {
+        "source": "call",
+        "text": "A deploy changed a timeout from seconds to milliseconds by mistake and every webhook timed out for twenty minutes. I was on call, rolled back, and wrote the postmortem. Afterwards we added typed durations in the config and a canary stage that checks the error rate before full rollout."
+      }
+    },
+    {
+      "at": "10:00",
+      "say": {
+        "source": "mic",
+        "text": "Let's move to coding. I'm sharing a rate limiter exercise in CoderPad. Before you start, how are you thinking about it?"
+      }
+    },
+    {
+      "at": "10:06",
+      "say": {
+        "source": "call",
+        "text": "First question: is it a sliding window or fixed buckets? Sliding, okay. Then per user I keep the timestamps of recent requests in a deque, drop the ones older than the window, and allow if fewer than N remain."
+      }
+    },
+    {
+      "at": "10:50",
+      "screen": {
+        "kind": "code",
+        "title": "Rate limiter",
+        "activity": "Writing the class skeleton",
+        "code": {
+          "language": "python",
+          "text": "from collections import deque, defaultdict\n\nclass RateLimiter:\n    def __init__(self, limit, window):\n        self.limit = limit\n        self.window = window"
+        }
+      }
+    },
+    {
+      "at": "11:40",
+      "screen": {
+        "kind": "code",
+        "title": "Rate limiter",
+        "activity": "Adding the per-user log",
+        "code": {
+          "language": "python",
+          "text": "from collections import deque, defaultdict\n\nclass RateLimiter:\n    def __init__(self, limit, window):\n        self.limit = limit\n        self.window = window\n        self.log = defaultdict(deque)  # user -> timestamps in the window\n\n    def allow(self, user, ts):\n        q = self.log[user]"
+        }
+      }
+    },
+    {
+      "at": "12:30",
+      "screen": {
+        "kind": "code",
+        "title": "Rate limiter",
+        "activity": "Writing allow",
+        "code": {
+          "language": "python",
+          "text": "from collections import deque, defaultdict\n\nclass RateLimiter:\n    def __init__(self, limit, window):\n        self.limit = limit\n        self.window = window\n        self.log = defaultdict(deque)  # user -> timestamps in the window\n\n    def allow(self, user, ts):\n        q = self.log[user]\n        while q and q[0] <= ts - self.window:\n            q.popleft()  # forget requests outside the window\n        if len(q) >= self.limit:"
+        }
+      }
+    },
+    {
+      "at": "13:15",
+      "screen": {
+        "kind": "code",
+        "title": "Rate limiter",
+        "activity": "Finishing allow",
+        "code": {
+          "language": "python",
+          "text": "from collections import deque, defaultdict\n\nclass RateLimiter:\n    def __init__(self, limit, window):\n        self.limit = limit\n        self.window = window\n        self.log = defaultdict(deque)  # user -> timestamps in the window\n\n    def allow(self, user, ts):\n        q = self.log[user]\n        while q and q[0] <= ts - self.window:\n            q.popleft()  # forget requests outside the window\n        if len(q) >= self.limit:\n            return False\n        q.append(ts)\n        return True"
+        }
+      }
+    },
+    {
+      "at": "13:40",
+      "say": {
+        "source": "mic",
+        "text": "What is the time and memory cost of your solution?"
+      }
+    },
+    {
+      "at": "13:44",
+      "say": {
+        "source": "call",
+        "text": "Each request is amortised constant time, because every timestamp is appended once and popped once. Memory is up to N timestamps per active user, so N times the number of users."
+      }
+    },
+    {
+      "at": "14:30",
+      "say": {
+        "source": "mic",
+        "text": "Now millions of users, most idle. What happens to memory?"
+      }
+    },
+    {
+      "at": "14:35",
+      "say": {
+        "source": "call",
+        "text": "Idle users keep their deques forever, so memory leaks. I would delete a user's deque when it empties, or switch to a sliding window counter with two buckets per user, which is constant memory but approximate."
+      }
+    },
+    {
+      "at": "35:00",
+      "say": {
+        "source": "mic",
+        "text": "Let's go to design. Fifty API servers share the limit. Where does the state live, and what happens when that store is slow or down?"
+      }
+    },
+    {
+      "at": "35:06",
+      "say": {
+        "source": "call",
+        "text": "I would keep counters in Redis with a Lua script so check and increment are atomic. If Redis is slow I would rather fail open with a short timeout, because blocking all traffic is worse than letting some extra requests through, and keep a local token bucket per server as a fallback."
+      }
+    },
+    {
+      "at": "40:00",
+      "screen": {
+        "kind": "diagram",
+        "title": "Distributed rate limiter",
+        "activity": "Drawing the design",
+        "diagram": {
+          "nodes": [
+            "API servers",
+            "Local token bucket",
+            "Redis cluster",
+            "Config service"
+          ],
+          "edges": [
+            {
+              "from": "API servers",
+              "to": "Local token bucket",
+              "label": "check"
+            },
+            {
+              "from": "Local token bucket",
+              "to": "Redis cluster",
+              "label": "sync every 100 ms"
+            },
+            {
+              "from": "Config service",
+              "to": "API servers",
+              "label": "limits"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "45:00",
+      "say": {
+        "source": "mic",
+        "text": "How would you roll out a change to the limits without an outage?"
+      }
+    },
+    {
+      "at": "45:05",
+      "say": {
+        "source": "call",
+        "text": "Limits live in the config service with versions. I would roll a new version to one percent of tenants in shadow mode, logging what would have been rejected, compare, then ramp up. Rollback is pointing back to the previous version."
+      }
+    },
+    {
+      "at": "55:00",
+      "say": {
+        "source": "mic",
+        "text": "What questions do you have for me?"
+      }
+    },
+    {
+      "at": "55:04",
+      "say": {
+        "source": "call",
+        "text": "How does the team decide between building in the gateway versus in each service?"
+      }
+    }
+  ],
+  "expect": {
+    "asked": [
+      "intro.1",
+      "intro.2",
+      "coding.1",
+      "coding.2",
+      "design.1",
+      "design.2",
+      "close.1"
+    ],
+    "finalSection": "close",
+    "signals": {
+      "timing": false,
+      "code": false,
+      "screen": false
+    },
+    "insights": [
+      {
+        "answer": 2,
+        "evidence": [
+          "+ownership"
+        ]
+      },
+      {
+        "answer": 6,
+        "evidence": [
+          "+problem-solving"
+        ]
+      }
+    ],
+    "report": {
+      "scores": {
+        "problem-solving": [
+          3,
+          4
+        ],
+        "coding": [
+          3,
+          4
+        ],
+        "system-design": [
+          3,
+          4
+        ],
+        "ownership": [
+          3,
+          4
+        ]
+      },
+      "integrity": [
+        "no-concerns"
+      ],
+      "decision": [
+        "yes",
+        "strong-yes"
+      ]
+    }
+  }
+}

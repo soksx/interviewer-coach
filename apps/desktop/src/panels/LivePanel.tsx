@@ -8,6 +8,7 @@ import { coach } from "../coach";
 import { useT } from "../i18n";
 import { shortcutLabel } from "../platform";
 import { useStore, type InsightItem } from "../store";
+import { Participants } from "./Participants";
 
 function competencyName(id: string): string {
   return useStore.getState().guide?.competencies.find((c) => c.id === id)?.name ?? id;
@@ -131,23 +132,37 @@ function NoteBox() {
   );
 }
 
+/** What each voice is saying right now; the two most recent speakers. */
+function Captions() {
+  const { captions, participants, turns } = useStore();
+  const recent = [...new Set([...turns.slice(-6).map((x) => x.who).reverse(), ...Object.keys(captions).filter((k) => captions[k])])]
+    .sort((a, b) => Number(!captions[a]) - Number(!captions[b]))
+    .slice(0, 2);
+  const shown = recent.length ? recent : participants.slice(0, 2).map((p) => p.id);
+  return (
+    <div className="captions">
+      {shown.map((who) => {
+        const p = participants.find((x) => x.id === who);
+        const last = [...turns].reverse().find((x) => x.who === who)?.text;
+        return (
+          <p key={who}>
+            <b>{p?.name ?? who}</b> {captions[who] || last || "…"}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export function LivePanel() {
-  const { insights, captions, listening, started, demo, signals, notes } = useStore();
+  const { insights, listening, started, demo, signals, notes } = useStore();
   const t = useT();
   const attention = signals.filter((s) => s.severity !== "info").slice(-3).reverse();
   return (
     <section className="panel">
-      {listening && (
-        <div className="captions">
-          <p>
-            <b>{t("live.candidate")}</b> {captions.candidate || "…"}
-          </p>
-          <p>
-            <b>{t("live.you")}</b> {captions.interviewer || "…"}
-          </p>
-        </div>
-      )}
+      {listening && <Captions />}
       <div className="scroll">
+        <Participants />
         {attention.length > 0 && (
           <ul className="signals">
             {attention.map((s) => (

@@ -1,6 +1,7 @@
 mod audio;
 mod capture;
 mod displays;
+mod library;
 mod meeting;
 mod platform;
 
@@ -210,6 +211,11 @@ pub fn run() {
             save_config,
             read_text,
             write_text,
+            library::library_list,
+            library::library_read,
+            library::library_write,
+            library::library_delete,
+            library::library_path,
             meeting::detect_meeting_apps,
             meeting::meeting_status,
             displays::list_displays,

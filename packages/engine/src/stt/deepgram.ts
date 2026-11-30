@@ -5,8 +5,17 @@ interface DeepgramResult {
   type: string;
   is_final?: boolean;
   speech_final?: boolean;
-  channel?: { alternatives?: { transcript?: string }[] };
+  channel?: { alternatives?: { transcript?: string; words?: { speaker?: number }[] }[] };
   description?: string;
+}
+
+/** The diarized speaker who said most of the words, or undefined when diarization is off. */
+export function dominantSpeaker(words: { speaker?: number }[] | undefined): number | undefined {
+  const counts = new Map<number, number>();
+  for (const w of words ?? []) if (w.speaker !== undefined) counts.set(w.speaker, (counts.get(w.speaker) ?? 0) + 1);
+  let best: number | undefined;
+  for (const [speaker, n] of counts) if (best === undefined || n > counts.get(best)!) best = speaker;
+  return best;
 }
 
 /**
@@ -30,6 +39,7 @@ export const deepgram: SttProvider = {
       vad_events: "true",
     });
     for (const term of (opts.keyterms ?? []).slice(0, 50)) params.append("keyterm", term);
+    if (opts.diarize) params.set("diarize", "true");
 
     // Browsers cannot set headers on a WebSocket, so the key travels as a subprotocol.
     const ws = new WebSocket(`${sttBase(opts.baseUrl)}/v1/listen?${params}`, opts.apiKey ? ["token", opts.apiKey] : undefined);
@@ -53,13 +63,15 @@ export const deepgram: SttProvider = {
         return;
       }
       if (msg.type === "Results") {
-        const text = msg.channel?.alternatives?.[0]?.transcript ?? "";
+        const alt = msg.channel?.alternatives?.[0];
+        const text = alt?.transcript ?? "";
+        const voice = dominantSpeaker(alt?.words);
         if (msg.is_final) {
-          if (text) h.onFinal(text, !!msg.speech_final);
+          if (text) h.onFinal(text, !!msg.speech_final, voice);
           else if (msg.speech_final && pending) h.onFinal("", true);
           pending = !!text && !msg.speech_final;
         } else if (text) {
-          h.onPartial(text);
+          h.onPartial(text, voice);
         }
       } else if (msg.type === "UtteranceEnd" && pending) {
         // Noise can keep endpointing from firing; the word-gap based UtteranceEnd is the fallback.
