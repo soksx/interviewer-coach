@@ -9,7 +9,7 @@ import { PlanTracker, renderPlanState } from "./plan.ts";
 import { BRIEF_SYSTEM, INSIGHT_SYSTEM, REPORT_SYSTEM, SCREEN_SYSTEM, interviewLanguage, renderBrief, renderTranscript } from "./prompts.ts";
 import { ReportSchema, renderSignals, type Report } from "./report.ts";
 import { parseReportTemplate } from "./template.ts";
-import { clock, overlap, wordCount } from "./text.ts";
+import { clock, overlap, similarity, wordCount } from "./text.ts";
 import {
   type AudioSourceId,
   type Participant,
@@ -27,6 +27,12 @@ import {
 const ANSWER_MIN_WORDS = 12;
 /** Wait this long after the candidate stops before commenting, in case they go on. */
 const INSIGHT_DEBOUNCE_MS = 1200;
+/** The candidate's voice leaking into your microphone arrives within this long of the call's copy. */
+const ECHO_WINDOW_MS = 6000;
+/** How alike a mic line and a call line must be to count as echo (relative to the longer one). */
+const ECHO_SIMILARITY = 0.6;
+/** A new voice that starts within this long of another voice stopping is probably the same person, split. */
+const SPLIT_GAP_MS = 2500;
 /** The same integrity item on screen is reported again only after this long. */
 const SCREEN_SIGNAL_REPEAT_MS = 120_000;
 
@@ -84,6 +90,14 @@ export class InterviewSession {
   private pending = new Map<string, string>();
   /** The last voice heard on each source, for end-of-turn signals that carry no speaker. */
   private lastWho = new Map<AudioSourceId, string>();
+  /** When each participant was last heard (ms since start). */
+  private lastHeardAt = new Map<string, number>();
+  /** The latest interim words per participant, for echo checks. */
+  private partials = new Map<string, string>();
+  /** Voice ids merged into another participant. */
+  private aliases = new Map<string, string>();
+  /** Your words that ended while someone on the call was still talking: echo or not is decided when they finish. */
+  private heldMic: string | null = null;
   /** The candidate's answer to the last interviewer turn, across pauses. */
   private answer = "";
   private questionEndedAt: number | null = null;
@@ -140,22 +154,77 @@ export class InterviewSession {
   // ---- voices and roles ----------------------------------------------------------
 
   /**
-   * The participant for a voice, created on first hearing with a default role: your microphone's
-   * first voice is you, the call's first voice is the candidate, and any other voice is
-   * unassigned until you say who it is (a co-interviewer, an observer).
+   * The participant for a voice, created on first hearing with a default role. Your microphone is
+   * one person, you: voice numbers on it are ignored, so your voice can never split in two. On the
+   * call, the first voice is the candidate and any other voice is unassigned until you say who it
+   * is (a co-interviewer, an observer), or that it is someone already known (see `mergeParticipant`).
    */
   participant(source: AudioSourceId, voice = 0, sample = ""): Participant {
-    const id = `${source}:${voice}`;
+    if (source === "mic") voice = 0;
+    let id = `${source}:${voice}`;
+    while (this.aliases.has(id)) id = this.aliases.get(id)!;
     let p = this.participants.get(id);
     if (!p) {
       const preset = this.options.participants?.find((x) => x.source === source && (x.voice ?? 0) === voice);
       const role: Role = preset?.role ?? (voice === 0 ? (source === "mic" ? "interviewer" : "candidate") : "unassigned");
       const name = preset?.name ?? (voice === 0 ? (source === "mic" ? "You" : "Candidate") : `Voice ${voice + 1}`);
       p = { id, source, voice, name, role, sample: sample.slice(0, 120), confirmed: !!preset };
+      if (!preset && role === "unassigned") p.suggestion = this.splitOf(source, id);
       this.participants.set(id, p);
-      this.emit({ type: "participant", participant: p, isNew: true });
+      this.emit({ type: "participant", participant: { ...p }, isNew: true });
     }
     return p;
+  }
+
+  /** A known voice that was talking until just now on the same source: the new voice is probably them, split. */
+  private splitOf(source: AudioSourceId, newId: string): string | undefined {
+    const last = this.lastWho.get(source);
+    if (!last || last === newId) return undefined;
+    const heard = this.lastHeardAt.get(last);
+    return heard !== undefined && this.now() - heard <= SPLIT_GAP_MS ? last : undefined;
+  }
+
+  /**
+   * When a new voice's first line is done and there was no split to point at, guess from what it
+   * said: a question suggests the one interviewer already known on the call; anything else, no guess.
+   */
+  private suggestFromRole(p: Participant, utterance: string): void {
+    if (p.role !== "unassigned" || p.suggestion || p.confirmed) return;
+    if (!isQuestionLike(utterance, this.lang)) return;
+    const known = [...this.participants.values()].filter((x) => x.source === p.source && x.id !== p.id && !x.mergedInto && x.role === "interviewer");
+    if (known.length !== 1) return;
+    p.suggestion = known[0]!.id;
+    this.emit({ type: "participant", participant: { ...p }, isNew: false });
+  }
+
+  /**
+   * One person had two voice numbers: everything said as `from` becomes `into`'s, and that voice
+   * number keeps going to `into` from now on. Earlier turns follow, as with a role change.
+   */
+  mergeParticipant(from: string, into: string): void {
+    const a = this.participants.get(from);
+    const b = this.participants.get(into);
+    if (!a || !b || from === into || a.mergedInto || b.mergedInto) return;
+    this.aliases.set(from, into);
+    for (const [alias, target] of this.aliases) if (target === from) this.aliases.set(alias, into);
+    for (const p of this.participants.values()) if (p.suggestion === from) p.suggestion = undefined;
+    const pending = this.pending.get(from);
+    if (pending) {
+      this.pending.set(into, `${this.pending.get(into) ?? ""} ${pending}`.trim());
+      this.pending.delete(from);
+    }
+    for (const [source, who] of this.lastWho) if (who === from) this.lastWho.set(source, into);
+    a.mergedInto = into;
+    a.suggestion = undefined;
+    this.emit({ type: "participant", participant: { ...a }, isNew: false });
+    for (const turn of this.turns) {
+      if (turn.who !== from) continue;
+      turn.who = into;
+      turn.speaker = b.role;
+      if (b.role === "interviewer") this.plan.interviewerSaid(turn.text, turn.at);
+    }
+    this.emit({ type: "turns", turns: [...this.turns] });
+    this.emitPlan();
   }
 
   /**
@@ -166,7 +235,7 @@ export class InterviewSession {
     const p = this.participants.get(id);
     if (!p) return;
     const roleChanged = patch.role !== undefined && patch.role !== p.role;
-    Object.assign(p, patch, { confirmed: true });
+    Object.assign(p, patch, { confirmed: true, suggestion: undefined });
     this.emit({ type: "participant", participant: { ...p }, isNew: false });
     if (!roleChanged) return;
     for (const turn of this.turns) {
@@ -192,6 +261,8 @@ export class InterviewSession {
   heardPartial(source: AudioSourceId, text: string, voice?: number): void {
     const p = this.participant(source, voice ?? 0, text);
     this.lastWho.set(source, p.id);
+    this.lastHeardAt.set(p.id, this.now());
+    this.partials.set(p.id, text);
     if (p.role === "candidate" && text.trim() && this.firstWordsAt === null) this.firstWordsAt = this.now();
     this.emit({ type: "transcript", who: p.id, speaker: p.role, text: `${this.pending.get(p.id) ?? ""} ${text}`.trim(), final: false });
   }
@@ -201,7 +272,9 @@ export class InterviewSession {
    * end-of-turn marker) belongs to whoever was speaking last on that source.
    */
   heardFinal(source: AudioSourceId, text: string, endOfTurn: boolean, voice?: number): void {
-    const who = voice !== undefined || text ? this.participant(source, voice ?? 0, text).id : (this.lastWho.get(source) ?? `${source}:0`);
+    const resolved = voice !== undefined || text ? this.participant(source, voice ?? 0, text).id : (this.lastWho.get(source) ?? `${source}:0`);
+    const who = this.aliases.get(resolved) ?? resolved;
+    if (text) this.lastHeardAt.set(who, this.now());
     // Someone else started talking on this source: the previous speaker's utterance is over.
     const previous = this.lastWho.get(source);
     if (previous && previous !== who && this.pending.get(previous)) this.flush(previous);
@@ -215,8 +288,38 @@ export class InterviewSession {
   private flush(who: string): void {
     const utterance = this.pending.get(who);
     this.pending.delete(who);
+    this.partials.delete(who);
     const p = this.participants.get(who);
     if (!utterance || !p) return;
+    if (p.source === "mic") {
+      if (this.isEcho(utterance)) return;
+      // The call's copy of what may be echo is still arriving: wait for it rather than letting a
+      // possible echo close the candidate's answer.
+      if (this.callSpeaking()) {
+        this.heldMic = [this.heldMic, utterance].filter(Boolean).join(" ");
+        return;
+      }
+    }
+    this.commit(p, utterance);
+    if (p.source === "call" && this.heldMic !== null && !this.callSpeaking()) {
+      const held = this.heldMic;
+      this.heldMic = null;
+      if (!this.isEcho(held)) this.commit(this.participant("mic"), held);
+    }
+  }
+
+  /** Someone on the call has words in progress, heard within the last moments. */
+  private callSpeaking(): boolean {
+    const now = this.now();
+    return [...this.participants.values()].some(
+      (p) => p.source === "call" && (this.pending.get(p.id) || this.partials.get(p.id)) && now - (this.lastHeardAt.get(p.id) ?? -Infinity) <= 3000,
+    );
+  }
+
+  /** Adds a finished utterance to the interview, and lets it drive the plan or the insights. */
+  private commit(p: Participant, utterance: string): void {
+    if (p.source === "call") this.dropEchoesOf(utterance);
+    if (p.role === "unassigned") this.suggestFromRole(p, utterance);
     if (p.role === "interviewer") {
       this.closeAnswer();
       const turn = this.pushTurn(p, utterance);
@@ -235,6 +338,30 @@ export class InterviewSession {
     const debounce = this.options.insightDebounceMs ?? INSIGHT_DEBOUNCE_MS;
     const answer = this.answer;
     this.insightTimer = setTimeout(() => this.track(this.comment(answer)), debounce);
+  }
+
+  // ---- echo: the call leaking into your microphone ---------------------------------------
+
+  /** Whether a line heard on your microphone is the call's audio coming back through your speakers. */
+  private isEcho(utterance: string): boolean {
+    const now = this.now();
+    const recent = [
+      ...this.turns.filter((t) => this.participants.get(t.who)?.source === "call" && now - t.at <= ECHO_WINDOW_MS).map((t) => t.text),
+      ...[...this.pending].filter(([id]) => id.startsWith("call:")).map(([, text]) => text),
+      ...[...this.partials].filter(([id]) => id.startsWith("call:")).map(([, text]) => text),
+    ];
+    return recent.some((text) => similarity(utterance, text, this.lang) >= ECHO_SIMILARITY);
+  }
+
+  /** The call's copy arrived after the echo: take the echo back out of the transcript. */
+  private dropEchoesOf(utterance: string): void {
+    const now = this.now();
+    const echoes = this.turns.filter(
+      (t) => this.participants.get(t.who)?.source === "mic" && now - t.at <= ECHO_WINDOW_MS && similarity(t.text, utterance, this.lang) >= ECHO_SIMILARITY,
+    );
+    if (!echoes.length) return;
+    for (const e of echoes) this.turns.splice(this.turns.indexOf(e), 1);
+    this.emit({ type: "turns", turns: [...this.turns] });
   }
 
   // Shorthands for a single voice per side (no diarization).

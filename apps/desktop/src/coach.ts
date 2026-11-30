@@ -364,6 +364,11 @@ export const coach = {
     session?.setParticipant(id, patch);
   },
 
+  /** One person had two voice numbers on the call: fold `from` into `into`. */
+  mergeParticipant(from: string, into: string): void {
+    session?.mergeParticipant(from, into);
+  },
+
   moveTo(sectionId: string): void {
     session?.moveTo(sectionId);
   },

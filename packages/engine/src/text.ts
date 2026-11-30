@@ -21,6 +21,14 @@ export function overlap(a: string, b: string, lang: Language = resolveLanguage()
   return common / Math.max(1, Math.min(x.size, y.size));
 }
 
+/** Share of distinct words two texts have in common, relative to the longer one (0 to 1). */
+export function similarity(a: string, b: string, lang: Language = resolveLanguage()): number {
+  const x = new Set(tokenize(a, lang));
+  const y = new Set(tokenize(b, lang));
+  const common = [...x].filter((t) => y.has(t)).length;
+  return common / Math.max(1, x.size, y.size);
+}
+
 export function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }

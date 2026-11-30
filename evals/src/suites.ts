@@ -44,13 +44,45 @@ export async function planSuite(scenarios: Scenario[]): Promise<SuiteResult> {
   };
 }
 
-/** After you name voices, does every turn carry the right role (including turns before you did)? */
+/**
+ * Voices: after you name, reassign and merge them, every turn carries its participant's role;
+ * echo from the call never reaches the transcript while your own lines stay; split voices are
+ * suggested as the person they belong to.
+ */
 export async function voicesSuite(scenarios: Scenario[]): Promise<SuiteResult> {
   let ok = 0;
   let total = 0;
+  let echoes = 0;
+  let echoesRemoved = 0;
+  let own = 0;
+  let ownKept = 0;
+  let suggested = 0;
+  let suggestedRight = 0;
   const notes: string[] = [];
   for (const s of scenarios) {
-    const { session } = await offlineReplay(s);
+    const { session, events } = await offlineReplay(s);
+    const micLines = session.turns.filter((t) => t.who === "mic:0").map((t) => t.text);
+    for (const e of s.timeline) {
+      if (!("say" in e) || e.say.source !== "mic") continue;
+      const kept = micLines.includes(e.say.text);
+      if (e.say.echo) {
+        echoes++;
+        if (!kept) echoesRemoved++;
+        else notes.push(`${s.id}: echo kept: "${e.say.text.slice(0, 50)}"`);
+      } else {
+        own++;
+        if (kept) ownKept++;
+        else notes.push(`${s.id}: your line dropped as echo: "${e.say.text.slice(0, 50)}"`);
+      }
+    }
+    // The last suggestion each voice had before you acted on it.
+    const lastSuggestion = new Map<string, string | undefined>();
+    for (const e of events) if (e.type === "participant" && e.participant.suggestion) lastSuggestion.set(e.participant.id, e.participant.suggestion);
+    for (const [voice, into] of Object.entries(s.expect.suggestions)) {
+      suggested++;
+      if (lastSuggestion.get(voice) === into) suggestedRight++;
+      else notes.push(`${s.id}: ${voice} suggested as ${lastSuggestion.get(voice) ?? "nobody"}, expected ${into}`);
+    }
     for (const turn of session.turns) {
       total++;
       const p = session.participants.get(turn.who);
@@ -58,7 +90,15 @@ export async function voicesSuite(scenarios: Scenario[]): Promise<SuiteResult> {
       else notes.push(`${s.id}: [${turn.who}] "${turn.text.slice(0, 40)}…" is ${turn.speaker}, participant is ${p?.role}`);
     }
   }
-  return { metrics: { roleAccuracy: total ? ok / total : 1 }, notes };
+  return {
+    metrics: {
+      roleAccuracy: total ? ok / total : 1,
+      echoRemoved: echoes ? echoesRemoved / echoes : 1,
+      ownLinesKept: own ? ownKept / own : 1,
+      suggestions: suggested ? suggestedRight / suggested : 1,
+    },
+    notes,
+  };
 }
 
 /** Local integrity heuristics: raised when they should be, quiet when they should not. */

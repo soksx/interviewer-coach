@@ -142,6 +142,112 @@ test("voices get default roles, can be named and reassigned, and earlier turns f
   expect(events.some((e) => e.type === "insight")).toBe(false);
 });
 
+test("your microphone is one person: voice numbers on it are ignored", () => {
+  const session = new InterviewSession(new MockLLM(0), () => {}, guide);
+  session.start();
+  session.heardFinal("mic", "Let's start with your background.", true, 0);
+  session.heardFinal("mic", "Walk me through a system you owned in production.", true, 1);
+  expect([...session.participants.keys()]).toEqual(["mic:0"]);
+  expect(session.turns.map((t) => t.who)).toEqual(["mic:0", "mic:0"]);
+});
+
+test("the call leaking into your microphone is dropped, whichever copy arrives first", () => {
+  let now = 0;
+  const session = new InterviewSession(new MockLLM(0), () => {}, guide, { now: () => now });
+  session.start();
+  const answer = "I owned the webhook delivery service, around forty million events a day.";
+  // The call's copy first, then the echo on the mic.
+  session.heardFinal("call", answer, true, 0);
+  now = 1500;
+  session.heardFinal("mic", "I owned the webhook delivery service around forty million events a day", true);
+  expect(session.turns.map((t) => t.who)).toEqual(["call:0"]);
+  // The echo first, then the call's copy: the echo is taken back out.
+  now = 20_000;
+  const second = "We moved retries to a queue with exponential backoff and alerts on the dead letter queue.";
+  session.heardFinal("mic", second, true);
+  now = 21_000;
+  session.heardFinal("call", second, true, 0);
+  expect(session.turns.map((t) => t.who)).toEqual(["call:0", "call:0"]);
+  // Repeating a few of their words back is yours, not echo.
+  now = 23_000;
+  session.heardFinal("mic", "So the dead letter queue alerts: who got paged?", true);
+  expect(session.turns.at(-1)!.who).toBe("mic:0");
+  // Long after, the same words are not echo either.
+  now = 60_000;
+  session.heardFinal("mic", second, true);
+  expect(session.turns.at(-1)!.who).toBe("mic:0");
+});
+
+test("while the candidate is mid-sentence, your line waits: echo is dropped, a real interruption follows their line", () => {
+  let now = 0;
+  const session = new InterviewSession(new MockLLM(0), () => {}, guide, { now: () => now });
+  session.start();
+  const answer = "We sharded the queue by merchant and added a dead letter queue with alerts on its growth.";
+  session.heardPartial("call", "We sharded the queue by merchant", 0);
+  // The echo of those words finishes on the mic before the call's copy does.
+  now = 2000;
+  session.heardPartial("call", "We sharded the queue by merchant and added a dead letter", 0);
+  session.heardFinal("mic", "we sharded the queue by merchant and added a dead letter queue with alerts", true);
+  expect(session.turns).toHaveLength(0);
+  now = 4000;
+  session.heardFinal("call", answer, true, 0);
+  expect(session.turns.map((t) => t.who)).toEqual(["call:0"]);
+
+  // You cut in while they are still talking: kept, after their line.
+  now = 10_000;
+  session.heardPartial("call", "And then for the retries we", 0);
+  session.heardFinal("mic", "Sorry, how many merchants?", true);
+  now = 12_000;
+  session.heardFinal("call", "And then for the retries we used exponential backoff.", true, 0);
+  expect(session.turns.map((t) => t.who)).toEqual(["call:0", "call:0", "mic:0"]);
+});
+
+test("a voice split in two on the call is suggested, and merging moves its turns and its future audio", () => {
+  let now = 0;
+  const events: CoachEvent[] = [];
+  const session = new InterviewSession(new MockLLM(0), (e) => events.push(e), guide, {
+    now: () => now,
+    participants: [{ source: "call", voice: 1, name: "Marta", role: "interviewer" }],
+  });
+  session.start();
+  session.heardFinal("call", "Let's talk about incidents.", true, 1);
+  // Mid-thought, speech-to-text gives Marta a new number.
+  now = 1500;
+  session.heardFinal("call", "What happened and what changed afterwards?", true, 2);
+  const split = session.participants.get("call:2")!;
+  expect(split.role).toBe("unassigned");
+  expect(split.suggestion).toBe("call:1");
+
+  session.mergeParticipant("call:2", "call:1");
+  expect(session.participants.get("call:2")!.mergedInto).toBe("call:1");
+  expect(session.turns.map((t) => [t.who, t.speaker])).toEqual([
+    ["call:1", "interviewer"],
+    ["call:1", "interviewer"],
+  ]);
+  // Voice 2 keeps going to Marta.
+  now = 5000;
+  session.heardFinal("call", "And how did you know it was fixed?", true, 2);
+  expect(session.turns.at(-1)!.who).toBe("call:1");
+  expect(events.some((e) => e.type === "participant" && e.participant.mergedInto === "call:1")).toBe(true);
+});
+
+test("a new voice asking a question is suggested as the one interviewer already on the call", () => {
+  let now = 0;
+  const session = new InterviewSession(new MockLLM(0), () => {}, guide, {
+    now: () => now,
+    participants: [{ source: "call", voice: 1, name: "Marta", role: "interviewer" }],
+  });
+  session.start();
+  session.heardFinal("call", "Hello everyone.", true, 1);
+  now = 60_000;
+  session.heardFinal("call", "How would you roll out a change to the limits without an outage?", true, 3);
+  expect(session.participants.get("call:3")!.suggestion).toBe("call:1");
+  // A statement from a new voice gets no guess: it may well be a new person.
+  now = 120_000;
+  session.heardFinal("call", "Sorry I'm late, I was in another meeting.", true, 4);
+  expect(session.participants.get("call:4")!.suggestion).toBeUndefined();
+});
+
 // ---- plan -----------------------------------------------------------------------
 
 test("follows the plan from what the interviewer says", () => {

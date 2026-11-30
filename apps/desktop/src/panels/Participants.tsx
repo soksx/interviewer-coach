@@ -19,10 +19,13 @@ export const ROLE_LABEL: Record<Role, MessageKey> = {
 const ROLES: Role[] = ["candidate", "interviewer", "observer"];
 
 /** Name and role of one voice. A new voice nobody has identified opens straight into this. */
-function Editor({ p, onDone }: { p: Participant; onDone: () => void }) {
+function Editor({ p, others, onDone }: { p: Participant; others: Participant[]; onDone: () => void }) {
   const t = useT();
   const [name, setName] = useState(p.confirmed ? p.name : "");
   const [role, setRole] = useState<Role>(p.role === "unassigned" ? "interviewer" : p.role);
+  // Someone already known on the call: the same person, given a second voice number.
+  const sameAs = others.filter((o) => o.source === p.source);
+  const suggested = others.find((o) => o.id === p.suggestion);
   return (
     <form
       className="voice-editor"
@@ -33,6 +36,21 @@ function Editor({ p, onDone }: { p: Participant; onDone: () => void }) {
       }}
     >
       {p.sample && <p className="muted truncate">“{p.sample}”</p>}
+      {suggested && (
+        <div className="flex items-center gap-2">
+          <span className="text-cue">{t("voices.probably", { name: suggested.name })}</span>
+          <Button
+            size="sm"
+            type="button"
+            onClick={() => {
+              coach.mergeParticipant(p.id, suggested.id);
+              onDone();
+            }}
+          >
+            {t("voices.sameAs", { name: suggested.name })}
+          </Button>
+        </div>
+      )}
       <div className="flex gap-2">
         <Input autoFocus className="h-8 min-w-0 flex-1 bg-well" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("voices.namePlaceholder")} />
         <div className="w-36 flex-none">
@@ -42,6 +60,22 @@ function Editor({ p, onDone }: { p: Participant; onDone: () => void }) {
           {t("voices.save")}
         </Button>
       </div>
+      {sameAs.length > 0 && (
+        <div className="flex items-center gap-2">
+          <span className="muted">{t("voices.orSamePerson")}</span>
+          <div className="w-44 flex-none">
+            <Choice
+              value=""
+              placeholder={t("voices.pickPerson")}
+              options={sameAs.map((o) => ({ value: o.id, label: `${o.name} · ${t(ROLE_LABEL[o.role])}` }))}
+              onChange={(into) => {
+                coach.mergeParticipant(p.id, into);
+                onDone();
+              }}
+            />
+          </div>
+        </div>
+      )}
     </form>
   );
 }
@@ -51,7 +85,8 @@ function Editor({ p, onDone }: { p: Participant; onDone: () => void }) {
  * answers drive insights, interviewers' questions drive the plan, observers are only transcribed.
  */
 export function Participants() {
-  const participants = useStore((s) => s.participants);
+  // Voices merged into someone else are that person now.
+  const participants = useStore((s) => s.participants).filter((p) => !p.mergedInto);
   const t = useT();
   const [editing, setEditing] = useState<string | null>(null);
   // A voice nobody has identified asks for a name first.
@@ -72,7 +107,7 @@ export function Participants() {
       {current && (
         <>
           {current.role === "unassigned" && <p className="text-cue">{t("voices.newVoice")}</p>}
-          <Editor key={current.id} p={current} onDone={() => setEditing(null)} />
+          <Editor key={current.id} p={current} others={participants.filter((o) => o.id !== current.id)} onDone={() => setEditing(null)} />
         </>
       )}
     </section>

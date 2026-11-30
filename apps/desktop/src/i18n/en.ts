@@ -236,7 +236,7 @@ export const en = {
   "report.saveForgetsTitle": "Save the report as Markdown; the transcript is then forgotten",
   "report.forgotten": "The transcript was forgotten after saving the report. Only the report remains.",
   "settings.diarize": "Tell voices apart on the call",
-  "settings.diarizeHint": "For panel interviews: each voice on the call can be named and given a role (candidate, interviewer, observer).",
+  "settings.diarizeHint": "For panel interviews: each voice on the call can be named and given a role (candidate, interviewer, observer). Your microphone is always you.",
   "settings.library": "Library & reports",
   "settings.libraryRoot": "Library folder",
   "settings.libraryRootHint": "Holds guides/ and report-templates/. Point it at a shared repository to reuse them across the team. Empty: the app's data folder.",
@@ -244,6 +244,11 @@ export const en = {
   "settings.forgetAfterSaveHint": "The transcript, screen reads and notes live only in memory and are dropped once the report is saved. Nothing of the interview is written to disk except the report.",
   "error.library": "Could not read the library: {reason}",
   "error.guideNeedsId": "The guide needs an id before it can be saved.",
+
+  "voices.probably": "Probably {name} again (the call gave them a second voice).",
+  "voices.sameAs": "Same as {name}",
+  "voices.orSamePerson": "Or the same person as",
+  "voices.pickPerson": "someone already here",
 } as const;
 
 export type MessageKey = keyof typeof en;

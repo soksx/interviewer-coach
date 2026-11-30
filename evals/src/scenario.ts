@@ -14,12 +14,20 @@ const EventSchema = z.union([
   z.object({
     at,
     /** Someone speaks: on your microphone, or on the call (voice = diarized speaker). */
-    say: z.object({ source: z.enum(["mic", "call"]), voice: z.number().int().optional(), text: z.string() }),
+    say: z.object({
+      source: z.enum(["mic", "call"]),
+      voice: z.number().int().optional(),
+      text: z.string(),
+      /** A mic line that is the call leaking through your speakers: it must not reach the transcript. */
+      echo: z.boolean().optional(),
+    }),
   }),
   /** The vision model's reading of the shared screen at that moment (vision itself is not evaluated here). */
   z.object({ at, screen: z.record(z.string(), z.unknown()) }),
   /** You name a voice or change its role, as in the Live view. */
   z.object({ at, assign: z.object({ id: z.string(), name: z.string().optional(), role }) }),
+  /** You say a voice is someone already known (the call gave them a second number). */
+  z.object({ at, merge: z.object({ from: z.string(), into: z.string() }) }),
   z.object({ at, note: z.string() }),
 ]);
 export type ScenarioEvent = z.infer<typeof EventSchema>;
@@ -35,6 +43,8 @@ export const ScenarioSchema = z.object({
     /** Planned question ids that are asked, in any order. */
     asked: z.array(z.string()),
     finalSection: z.string(),
+    /** Voice ids the app should suggest merging into another participant, before you do. */
+    suggestions: z.record(z.string(), z.string()).default({}),
     /** For each local signal source, whether the scenario should raise it. */
     signals: z.object({ timing: z.boolean(), code: z.boolean(), screen: z.boolean() }),
     /** Evidence expected after the n-th candidate answer (1-based): "+competency" or "-competency". */

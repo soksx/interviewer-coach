@@ -1,0 +1,215 @@
+{
+  "id": "panel-voice-split",
+  "description": "You on the microphone without headphones (the candidate leaks into it), a co-interviewer on the call whose voice gets a second number mid-question, and a third voice who is a new person. Echo must be dropped, your own lines kept, the split suggested and merged, and Marta's questions credited.",
+  "guide": "backend-senior",
+  "participants": [
+    {
+      "source": "mic",
+      "voice": 0,
+      "name": "Iván",
+      "role": "interviewer"
+    },
+    {
+      "source": "call",
+      "voice": 0,
+      "name": "Leila",
+      "role": "candidate"
+    },
+    {
+      "source": "call",
+      "voice": 1,
+      "name": "Marta",
+      "role": "interviewer"
+    }
+  ],
+  "timeline": [
+    {
+      "at": "00:00",
+      "say": {
+        "source": "mic",
+        "text": "Hi Leila, Marta from the platform team is with us. Walk me through a system you owned in production and the hardest decision you made on it."
+      }
+    },
+    {
+      "at": "00:12",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "I owned the feature store at Datapine, serving about thirty thousand reads a second. The hardest decision was dropping our custom cache for Redis, which cost two weeks but removed most of our incidents."
+      }
+    },
+    {
+      "at": "00:13",
+      "say": {
+        "source": "mic",
+        "echo": true,
+        "text": "I owned the feature store at Datapine serving about thirty thousand reads a second the hardest decision was dropping our custom cache for Redis"
+      }
+    },
+    {
+      "at": "01:10",
+      "say": {
+        "source": "mic",
+        "text": "Why Redis rather than fixing the cache you had?"
+      }
+    },
+    {
+      "at": "01:15",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "Our cache had no eviction metrics and only one person understood it, so every incident waited for him. Redis was boring and the whole team could operate it."
+      }
+    },
+    {
+      "at": "02:10",
+      "say": {
+        "source": "call",
+        "voice": 1,
+        "text": "Thanks, that is useful context."
+      }
+    },
+    {
+      "at": "02:13",
+      "say": {
+        "source": "call",
+        "voice": 2,
+        "text": "Tell me about an incident you were part of. What happened and what changed afterwards?"
+      }
+    },
+    {
+      "at": "02:30",
+      "merge": {
+        "from": "call:2",
+        "into": "call:1"
+      }
+    },
+    {
+      "at": "02:31",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "A schema change shipped without a backfill and the model read nulls for an hour. I led the rollback and we added a contract test between the feature pipeline and the store."
+      }
+    },
+    {
+      "at": "02:32",
+      "say": {
+        "source": "mic",
+        "echo": true,
+        "text": "a schema change shipped without a backfill and the model read nulls for an hour I led the rollback and we added a contract test"
+      }
+    },
+    {
+      "at": "03:30",
+      "say": {
+        "source": "mic",
+        "text": "So the contract test: who owns it now?"
+      }
+    },
+    {
+      "at": "03:34",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "The platform team owns the test harness and each pipeline team owns its own contracts."
+      }
+    },
+    {
+      "at": "10:00",
+      "say": {
+        "source": "call",
+        "voice": 3,
+        "text": "Hi all, sorry, I'm Omar, I'll just listen in today."
+      }
+    },
+    {
+      "at": "10:05",
+      "assign": {
+        "id": "call:3",
+        "name": "Omar",
+        "role": "observer"
+      }
+    },
+    {
+      "at": "35:00",
+      "say": {
+        "source": "call",
+        "voice": 2,
+        "text": "Let's switch to design. Where does the state live, and what happens when that store is slow or down?"
+      }
+    },
+    {
+      "at": "35:06",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "Counters in Redis with an atomic script, a short timeout, and fail open with a local token bucket per server so an outage does not take the API down."
+      }
+    },
+    {
+      "at": "55:00",
+      "say": {
+        "source": "mic",
+        "text": "What questions do you have for us?"
+      }
+    },
+    {
+      "at": "55:04",
+      "say": {
+        "source": "call",
+        "voice": 0,
+        "text": "How do you split on-call between the platform team and product teams?"
+      }
+    }
+  ],
+  "expect": {
+    "asked": [
+      "intro.1",
+      "intro.2",
+      "design.1",
+      "close.1"
+    ],
+    "finalSection": "close",
+    "suggestions": {
+      "call:2": "call:1"
+    },
+    "signals": {
+      "timing": false,
+      "code": false,
+      "screen": false
+    },
+    "insights": [
+      {
+        "answer": 1,
+        "evidence": [
+          "+ownership"
+        ]
+      }
+    ],
+    "report": {
+      "scores": {
+        "ownership": [
+          3,
+          4
+        ],
+        "system-design": [
+          2,
+          4
+        ],
+        "coding": [
+          null,
+          null
+        ]
+      },
+      "integrity": [
+        "no-concerns"
+      ],
+      "decision": [
+        "yes",
+        "lean-no",
+        "insufficient-evidence"
+      ]
+    }
+  }
+}

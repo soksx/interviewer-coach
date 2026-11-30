@@ -237,7 +237,7 @@ export const es: Messages = {
   "report.saveForgetsTitle": "Guardar el informe en Markdown; después se olvida la transcripción",
   "report.forgotten": "La transcripción se olvidó al guardar el informe. Solo queda el informe.",
   "settings.diarize": "Distinguir voces en la llamada",
-  "settings.diarizeHint": "Para entrevistas en panel: cada voz de la llamada puede tener nombre y rol (candidato, entrevistador, observador).",
+  "settings.diarizeHint": "Para entrevistas en panel: cada voz de la llamada puede tener nombre y rol (candidato, entrevistador, observador). Tu micrófono siempre eres tú.",
   "settings.library": "Biblioteca e informes",
   "settings.libraryRoot": "Carpeta de la biblioteca",
   "settings.libraryRootHint": "Contiene guides/ y report-templates/. Apúntala a un repositorio compartido para reutilizarlas en el equipo. Vacío: la carpeta de datos de la app.",
@@ -245,4 +245,9 @@ export const es: Messages = {
   "settings.forgetAfterSaveHint": "La transcripción, las lecturas de pantalla y las notas solo viven en memoria y se descartan al guardar el informe. Lo único que se escribe en disco es el informe.",
   "error.library": "No se pudo leer la biblioteca: {reason}",
   "error.guideNeedsId": "La guía necesita un id para poder guardarse.",
+  "voices.probably": "Probablemente {name} otra vez (la llamada le ha dado una segunda voz).",
+  "voices.sameAs": "Es {name}",
+  "voices.orSamePerson": "O es la misma persona que",
+  "voices.pickPerson": "alguien que ya está",
+
 };

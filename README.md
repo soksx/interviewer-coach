@@ -41,6 +41,12 @@ Your microphone and the call's audio are transcribed separately (Deepgram), and 
 
 When a new voice joins, the Live view asks who it is: type a name and pick a role. The chips stay there to rename or reassign anyone at any time, and the change applies retroactively: a colleague who asked a planned question before you identified them gets it ticked off, and the transcript the report is written from is relabelled ("Interviewer (Marta): …"). Without a microphone the app still follows the call, and questions can be ticked off by hand in Plan.
 
+**Your microphone is one person: you.** Voice numbers on it are ignored, so your voice never splits into a second participant. Several people are told apart only on the call.
+
+**Echo.** Without headphones, the candidate's voice comes back through your microphone. A mic line that matches what was just said on the call (same words, within 6 s) is dropped, whichever copy arrives first. While someone on the call is mid-sentence, your line waits until they finish: then it is either dropped as echo or added after their line, so an echo never closes the candidate's answer early. Repeating a few of their words back ("so, the dead letter queue: who got paged?") is yours, and is kept.
+
+**Split voices.** Streaming diarization sometimes gives one person a second number mid-call. A new voice that starts right as a known voice stops is suggested as that person ("Probably Marta again"); a new voice whose first line is a question is suggested as the one interviewer already on the call. One click merges them: the turns move, the plan credits the questions, and that voice number goes to the same person from then on. Any voice can also be merged by hand ("Or the same person as…"). A statement from a new voice gets no guess: it may well be a new person.
+
 ## Vision: only the shared screen
 
 The screen watcher captures **only the call window** (Google Meet in a browser tab, Zoom, Teams; found by the titles in `src-tauri/src/targets.json`), never your whole desktop, so your notes, this overlay and other apps are never read. A fingerprint is compared locally every 4 s; a capture is sent to the vision model only when the window changed and came to rest, every 15 s while code or a diagram is shared, and at least every 45 s. The model first decides whether a shared screen is visible at all: video tiles and the lobby are ignored.
@@ -108,12 +114,12 @@ Scripted interviews in `evals/datasets/scenarios/` are replayed through the same
 | Suite | Calls models | Measures |
 |---|---|---|
 | `plan` | no | Planned questions recognised when asked (recall, precision), including by a co-interviewer identified later; the section the interview ends in. |
-| `voices` | no | After naming and reassigning voices, every turn carries its participant's role. |
+| `voices` | no | After naming, reassigning and merging voices, every turn carries its participant's role; echo removed; your own lines kept; split voices suggested as the right person. |
 | `integrity` | no | Timing, code-burst and shared-screen signals raised when they should be and quiet otherwise (precision, recall). |
 | `insight` | yes | After each answer: the expected evidence appears; a judge (smart model) rates the next question's relevance and the evidence's accuracy (1-5) and checks fairness; first-token latency. |
 | `report` | yes | Scores within the expected range per competency, integrity assessment, decision, every evidence quote grounded in something said or shown near its timestamp, and no judgement of the person. |
 
-Scenarios: `honest-strong` (no signals, strong scores), `assisted-candidate` (long silences before polished answers, a pasted solution, a ChatGPT panel on screen, a failed follow-up), `panel-co-interviewer` (a colleague on the call asks a planned question before being identified). Add one by writing a JSON file with a `timeline` and `expect`; the schema is `evals/src/scenario.ts`.
+Scenarios: `honest-strong` (no signals, strong scores), `assisted-candidate` (long silences before polished answers, a pasted solution, a ChatGPT panel on screen, a failed follow-up), `panel-co-interviewer` (a colleague on the call asks a planned question before being identified), `panel-voice-split` (the candidate echoing into your microphone, a co-interviewer split into two voice numbers and merged, an observer joining). Lines can overlap in time, and interim results stream every 2 s as Deepgram sends them. Add one by writing a JSON file with a `timeline` and `expect`; the schema is `evals/src/scenario.ts`.
 
 `bun run eval` runs the offline suites (also in CI); `bun run eval -- --live` adds the live ones, with models from `COACH_PROVIDER`, `COACH_FAST_MODEL`, `COACH_SMART_MODEL` and the provider's key. Results are saved under `evals/runs/` and checked against `evals/thresholds.json`; a failed threshold exits non-zero. Vision itself (reading a real screenshot) is not evaluated yet.
 

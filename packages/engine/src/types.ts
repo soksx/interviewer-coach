@@ -26,6 +26,13 @@ export interface Participant {
   sample: string;
   /** The role and name were set by hand (or by the defaults, when false). */
   confirmed: boolean;
+  /**
+   * For a new voice on the call: the participant it is probably the same person as (speech-to-text
+   * sometimes gives one person a second voice number). A guess for you to confirm, never applied.
+   */
+  suggestion?: string;
+  /** This voice was merged into another participant; its audio and turns now belong to them. */
+  mergedInto?: string;
 }
 
 export interface Turn {
